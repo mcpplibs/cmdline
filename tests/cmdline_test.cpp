@@ -601,3 +601,117 @@ TEST(ValueType, BuilderFormAndUncheckedValues) {
     EXPECT_FALSE(result->value_as<int>("name").has_value());
 }
 
+
+// -----------------------------------------------------------------------------
+// Help: groups, order, epilogue (0.0.7)
+// -----------------------------------------------------------------------------
+static std::string help_of(const App& app) {
+    testing::internal::CaptureStdout();
+    app.print_help("prog");
+    return testing::internal::GetCapturedStdout();
+}
+
+static std::vector<std::string> names_in_the_snapshot(const App& app) {
+    std::vector<std::string> names;
+    for (const auto& s : snapshot(app).subcommands) names.push_back(s.name);
+    return names;
+}
+
+// The lines as the help prints them: a heading, a command padded to 12.
+static std::string heading(std::string_view name) { return "  " + std::string(name) + ":\n"; }
+static std::string line(std::string_view name, std::string_view text) {
+    std::string padded(name);
+    while (padded.size() < 12) padded += ' ';
+    return "    " + padded + " " + std::string(text) + "\n";
+}
+static const std::string completion_line = line("completion", "The completion script for a shell: bash, zsh, fish, powershell");
+
+// Nothing asked for: what 0.0.6 printed, the completion command first.
+TEST(Help, DeclaredOrderByDefault) {
+    App app("prog");
+    (void)app.completion({.command = "completion", .entry = "__complete"});
+    (void)app.subcommand(App("zeta").description("z")).subcommand(App("alpha").description("a"));
+    EXPECT_NE(help_of(app).find("SUBCOMMANDS:\n" + completion_line + line("zeta", "z") + line("alpha", "a")),
+              std::string::npos) << help_of(app);
+}
+
+// A group where its first command was declared, by name inside, the completion
+// command under its group without moving it, the rest last under the heading given.
+TEST(Help, GroupsAndByName) {
+    App app("prog");
+    (void)app.completion({.command = "completion", .entry = "__complete", .group = "OTHER"});
+    (void)app.help_options({.order = HelpOrder::alphabetical, .ungrouped = "MORE"});
+    (void)app.subcommand(App("config").group("START").description("settings"))
+          .subcommand(App("zeta").description("z"))
+          .subcommand(App("auth").group("START").description("accounts"))
+          .subcommand(App("release").group("WORK").description("releases"))
+          .subcommand(App("asset").group("WORK").description("assets"))
+          .subcommand(App("internal").hidden().description("not listed"));
+    const std::string expected = "SUBCOMMANDS:\n" + heading("START") + line("auth", "accounts") + line("config", "settings")
+        + heading("WORK") + line("asset", "assets") + line("release", "releases")
+        + heading("OTHER") + completion_line
+        + heading("MORE") + line("zeta", "z");
+    EXPECT_NE(help_of(app).find(expected), std::string::npos) << help_of(app);
+    EXPECT_EQ(help_of(app).find("internal"), std::string::npos) << help_of(app);
+}
+
+TEST(Help, DeclaredInsideAGroupAndNoHeadingForTheRest) {
+    App app("prog");
+    (void)app.subcommand(App("zeta").group("A").description("z"))
+          .subcommand(App("alpha").description("a"))
+          .subcommand(App("mid").group("A").description("m"));
+    const std::string expected = "SUBCOMMANDS:\n" + heading("A") + line("zeta", "z") + line("mid", "m") + line("alpha", "a");
+    EXPECT_NE(help_of(app).find(expected), std::string::npos) << help_of(app);
+}
+
+// The snapshot hands out the same listing: what a completion offers, and what
+// a tool lists from it, is what its help shows.
+TEST(Help, TheSnapshotListsTheSameWay) {
+    App app("prog");
+    (void)app.completion({.command = "completion", .entry = "__complete", .group = "TOOLS"});
+    (void)app.help_options({.order = HelpOrder::alphabetical});
+    (void)app.subcommand(App("zeta").group("B").description("z"))
+          .subcommand(App("alpha").group("A").description("a"))
+          .subcommand(App("mid").description("m"))
+          .subcommand(App("internal").hidden().description("not listed"));
+    EXPECT_EQ(names_in_the_snapshot(app), (std::vector<std::string>{"zeta", "alpha", "completion", "mid"}));
+}
+
+// Since 0.0.7 the snapshot leads with the completion command as the help does;
+// 0.0.6 appended it.
+TEST(Help, TheCompletionCommandLeadsTheSnapshot) {
+    App app("prog");
+    (void)app.completion({.command = "completion", .entry = "__complete"});
+    (void)app.subcommand(App("zeta").description("z")).subcommand(App("alpha").description("a"));
+    EXPECT_EQ(names_in_the_snapshot(app), (std::vector<std::string>{"completion", "zeta", "alpha"}));
+}
+
+TEST(Help, EpilogueAfterTheCommands) {
+    App app("prog");
+    (void)app.help_epilogue("EXAMPLES:\n    $ prog go").subcommand(App("go").description("g"));
+    EXPECT_NE(help_of(app).find(line("go", "g") + "\nEXAMPLES:\n    $ prog go\n"), std::string::npos) << help_of(app);
+}
+
+TEST(Help, AMissingSubcommandIsNamedByTheSameListing) {
+    App app("prog");
+    (void)app.subcommand(App("zeta").group("B").description("z"))
+          .subcommand(App("alpha").group("A").description("a"))
+          .subcommand(App("internal").hidden().description("not named"));
+    testing::internal::CaptureStderr();
+    EXPECT_EQ(app.run(Argv{"prog"}), 2);
+    const std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_NE(err.find("prog: a subcommand is required: zeta, alpha\n"), std::string::npos) << err;
+    EXPECT_EQ(err.find("internal"), std::string::npos) << err;
+}
+
+TEST(Help, TheListingDoesNotTouchTheParse) {
+    App app("prog");
+    int ran = 0;
+    (void)app.help_options({.order = HelpOrder::alphabetical})
+          .subcommand("b").description("b").action([&](const ParsedArgs&) { ran = 1; return 0; })
+          .subcommand("a").description("a").end();
+    EXPECT_EQ(app.run(Argv{"prog", "b"}), 0);
+    EXPECT_EQ(ran, 1);
+    EXPECT_EQ(names_in_the_snapshot(app), (std::vector<std::string>{"a", "b"}));
+}
+

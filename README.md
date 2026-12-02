@@ -22,6 +22,7 @@
 
 - **Shell 补全** — `app.completion()` 一次调用开启；程序以自己的命令树回答（`__complete`），bash、zsh、fish、PowerShell 的适配脚本只有几行，不含命令树
 - **数值选项** — `value_type<T>()` 声明选项取 `T` 类型的数字，解析时用 `std::from_chars` 校验，不合法就是解析错误；`value_as<T>(name)` 读回
+- **分组的 help** — 子命令的 `.group(s)` 给出标题，`.help_options({ .order = alphabetical, .ungrouped = "…" })` 定次序，`.help_epilogue(s)` 在列表后写例子；help、补全候选与“缺子命令”的报错用同一份列表
 
 ## 快速开始
 
