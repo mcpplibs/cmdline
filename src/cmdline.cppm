@@ -17,7 +17,8 @@ class ArgBuilder;
 export class App;
 /// The command tree as declared, with the options the parse adds itself (`-h/--help`, and
 /// `--version` when a version is set): what a completion script, a manual page or a tool's
-/// listing of its own commands and options is generated from.
+/// listing of its own commands and options is generated from; its subcommands are in the
+/// order the command's help lists them (since 0.0.7, `HelpOptions`).
 export [[nodiscard]] completions::Command snapshot(const App& app);
 
 export using Argv = std::vector<std::string>;
@@ -25,10 +26,28 @@ export using Argv = std::vector<std::string>;
 /// How `App::completion` offers completions: `entry` is the hidden command a
 /// shell's adapter calls with the words to complete; `command`, when not
 /// empty, a command that prints the adapter for a shell (`myapp completions
-/// bash`), listed with the others.
+/// bash`), listed with the others: as a command declared before them, among
+/// the commands without a group — or under `group`, when one is named.
 export struct CompletionOptions {
     std::string command = "completions";
     std::string entry = "__complete";
+    std::string group;
+};
+
+/// The order a help lists a command's subcommands in (`App::help_options`):
+/// as declared, or by name inside a group and among the commands without one.
+export enum class HelpOrder { declared, alphabetical };
+
+/// How a command's help lists its subcommands. A subcommand's `group` is the
+/// heading it is listed under; the groups come in the order of the first
+/// command that names each, the commands without a group after them, under
+/// `ungrouped` when it is not empty. The same order is what `snapshot` hands
+/// out and what a run names when a subcommand is required, so a tool's help,
+/// its completions and its messages agree. None of it touches a parse: the
+/// first declared subcommand still wins a name.
+export struct HelpOptions {
+    HelpOrder order = HelpOrder::declared;
+    std::string ungrouped;
 };
 export using detail::Arg;
 export using detail::Option;
@@ -49,7 +68,8 @@ public:
     App& operator=(App&&) noexcept = default;
     App(const App& other) : name_(other.name_), version_(other.version_), description_(other.description_), author_(other.author_),
         args_(other.args_), options_(other.options_), subcommands_(other.subcommands_), action_(other.action_),
-        hidden_(other.hidden_), completion_(other.completion_) {}
+        hidden_(other.hidden_), completion_(other.completion_), group_(other.group_), help_options_(other.help_options_),
+        epilogue_(other.epilogue_) {}
     App& operator=(const App& other) {
         if (this == &other) return *this;
         name_ = other.name_;
@@ -62,6 +82,9 @@ public:
         action_ = other.action_;
         hidden_ = other.hidden_;
         completion_ = other.completion_;
+        group_ = other.group_;
+        help_options_ = other.help_options_;
+        epilogue_ = other.epilogue_;
         return *this;
     }
 
@@ -81,6 +104,24 @@ public:
     /// is, and the parse returns `ParseError` of kind `completion`.
     [[nodiscard]] App& completion(CompletionOptions options = {}) {
         completion_ = std::move(options);
+        return *this;
+    }
+
+    /// The heading the parent's help lists this command under; none, and it
+    /// follows the groups.
+    [[nodiscard]] App& group(std::string_view name) {
+        group_ = name;
+        return *this;
+    }
+    /// How this command's help lists its subcommands.
+    [[nodiscard]] App& help_options(HelpOptions options) {
+        help_options_ = std::move(options);
+        return *this;
+    }
+    /// Printed after the subcommands of this command's help: the lines to
+    /// copy, where to read on. A missing final newline is added.
+    [[nodiscard]] App& help_epilogue(std::string_view text) {
+        epilogue_ = text;
         return *this;
     }
 
@@ -170,7 +211,7 @@ public:
         std::string command(name_);
         for (std::size_t i = 1; i < path.size(); ++i) command += " " + path[i].first->name_;
         std::string names;
-        for (const auto& sub : named.subcommands_) names += (names.empty() ? "" : ", ") + sub.name_;
+        for (const auto& c : listed(named, true)) names += (names.empty() ? "" : ", ") + std::string(c.name);
         std::println(std::cerr, "{}: a subcommand is required: {}", command, names);
         std::println(std::cerr, "{}: see '{} --help'", name_, command);
         return 2;
@@ -206,20 +247,22 @@ public:
         }
         const bool listsCompletion = completion_ && !completion_->command.empty()
                                      && (program_name.empty() || program_name == name_);
-        if (std::ranges::any_of(subcommands_, [](const App& s) { return !s.hidden_; }) || listsCompletion) {
+        const auto commands = listed(*this, listsCompletion);
+        if (!commands.empty()) {
             std::println("\nSUBCOMMANDS:");
-            if (listsCompletion) {
-                std::string padded(completion_->command);
+            std::string_view heading; // the heading the last line was listed under
+            for (const auto& c : commands) {
+                const std::string_view under = c.group.empty() ? std::string_view(help_options_.ungrouped) : c.group;
+                if (under != heading) {
+                    if (!under.empty()) std::println("  {}:", under);
+                    heading = under;
+                }
+                std::string padded(c.name);
                 while (padded.size() < 12) padded += ' ';
-                std::println("    {} The completion script for a shell: bash, zsh, fish, powershell", padded);
-            }
-            for (const auto& sub : subcommands_) {
-                if (sub.hidden_) continue;
-                std::string padded(sub.name_);
-                while (padded.size() < 12) padded += ' ';
-                std::println("    {} {}", padded, sub.description_.empty() ? "" : sub.description_);
+                std::println("    {} {}", padded, c.description);
             }
         }
+        if (!epilogue_.empty()) std::print("\n{}{}", epilogue_, epilogue_.ends_with('\n') ? "" : "\n");
     }
 
     [[nodiscard]] std::string completions(Shell shell) const;
@@ -262,6 +305,49 @@ private:
             return 2;
         }
         return run(*result);
+    }
+
+    // A line of a subcommand list: a declared command, or the one that prints
+    // a completion adapter (no App behind it).
+    struct Listed {
+        const App* sub = nullptr;
+        std::string_view name;
+        std::string_view description;
+        std::string_view group;
+    };
+
+    // The subcommands a help lists, in its order: a group where the first
+    // declared command that names it was declared, the commands without one
+    // after the groups, declared (a stable sort keeps it) or by name inside
+    // either. The completion command is listed as one declared before the
+    // others, under its group when it names one, without giving that group
+    // its place. A hidden command is not listed.
+    [[nodiscard]] static std::vector<Listed> listed(const App& app, bool with_completion) {
+        std::vector<Listed> out;
+        if (with_completion && app.completion_ && !app.completion_->command.empty())
+            out.push_back({nullptr, app.completion_->command,
+                           "The completion script for a shell: bash, zsh, fish, powershell", app.completion_->group});
+        for (const auto& sub : app.subcommands_) {
+            if (sub.hidden_) continue;
+            out.push_back({&sub, sub.name_, sub.description_, sub.group_});
+        }
+        std::vector<std::string_view> groups;
+        // A group's place is where the first declared command names it.
+        for (const auto& c : out)
+            if (c.sub && !c.group.empty() && std::ranges::find(groups, c.group) == groups.end()) groups.push_back(c.group);
+        for (const auto& c : out)
+            if (!c.sub && !c.group.empty() && std::ranges::find(groups, c.group) == groups.end()) groups.push_back(c.group);
+        const auto rank = [&groups](std::string_view g) {
+            const auto it = std::ranges::find(groups, g);
+            return it == groups.end() ? groups.size() : static_cast<std::size_t>(it - groups.begin());
+        };
+        const bool by_name = app.help_options_.order == HelpOrder::alphabetical;
+        std::stable_sort(out.begin(), out.end(), [&](const Listed& a, const Listed& b) {
+            const auto ra = rank(a.group), rb = rank(b.group);
+            if (ra != rb) return ra < rb;
+            return by_name ? a.name < b.name : false;
+        });
+        return out;
     }
 
     const App* find_subcommand(std::string_view name) const {
@@ -452,6 +538,9 @@ private:
     std::function<int(const ParsedArgs&)> action_;
     bool hidden_ = false;
     std::optional<CompletionOptions> completion_;
+    std::string group_;
+    HelpOptions help_options_;
+    std::string epilogue_;
 };
 
 // CRTP base: shared transition methods and parent/commit management for OptBuilder & ArgBuilder.
@@ -560,6 +649,7 @@ public:
     SubcommandBuilder& author(std::string_view a)      { (void)sub_.author(a); return *this; }
     SubcommandBuilder& description(std::string_view d) { (void)sub_.description(d); return *this; }
     SubcommandBuilder& hidden(bool h = true)           { (void)sub_.hidden(h); return *this; }
+    SubcommandBuilder& group(std::string_view g)           { (void)sub_.group(g); return *this; }
     SubcommandBuilder& arg(Arg argument)               { (void)sub_.arg(std::move(argument)); return *this; }
     SubcommandArgBuilder arg(std::string_view name);
     SubcommandBuilder& option(Option opt)              { (void)sub_.option(std::move(opt)); return *this; }
@@ -645,10 +735,13 @@ completions::Command snapshot(const App& app) {
     // there and nowhere below.
     if (!cmd.version.empty()) cmd.options.emplace_back(detail::Option("version").help("Print version"));
 
-    for (const auto& sub : app.subcommands_)
-        if (!sub.hidden_) cmd.subcommands.emplace_back(snapshot(sub));
-    // The command that prints an adapter, as `completion` added it.
-    if (app.completion_ && !app.completion_->command.empty()) {
+    // In the order the help lists them (`listed`): the command that prints an
+    // adapter, as `completion` added it, among them.
+    for (const auto& c : App::listed(app, true)) {
+        if (c.sub) {
+            cmd.subcommands.emplace_back(snapshot(*c.sub));
+            continue;
+        }
         completions::Command printer;
         printer.name = app.completion_->command;
         printer.description = "The completion script for a shell";

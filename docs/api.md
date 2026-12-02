@@ -13,6 +13,8 @@
 | `Argv` | `std::vector<std::string>` 的别名，用于 `parse_from` |
 | `Shell` | 目标 shell 枚举：`bash` / `fish` / `zsh` / `powershell` |
 | `Command` | 命令树快照，补全引擎读取它 |
+| `CompletionOptions` | 补全的开启方式：可见命令名、隐藏入口、它在 help 里的分组 |
+| `HelpOrder` · `HelpOptions` | help 列出子命令的次序与标题（`App::help_options`，见“帮助的列表”） |
 
 解析返回 `ParseResult`，即 `std::expected<ParsedArgs, ParseError>`。`-h`/`--help`、`--version` 时，`ParseError::kind` 分别为 `help` / `version`（补全见“Shell 补全”，为 `completion`），不携带 `message`，通过 `is_error()` 可区分真实错误。
 
@@ -30,7 +32,36 @@
 | `.parse(argc, argv)` `.parse_from(Argv)` `.parse_from(string_view)` | 解析，返回 `ParseResult` |
 | `.run(parsed)` | 执行解析结果所命中的命令的 action，返回其退出码（规则见“分发规则”） |
 | `.run(argc, argv)` `.run(Argv)` | parse + dispatch，返回退出码（推荐主入口）：help/version 为 0，解析错误写入标准错误并返回 2 |
-| `.print_help(program_name)` | 打印帮助 |
+| `.print_help(program_name)` | 打印帮助（子命令的列表见“帮助的列表”） |
+| `.group(s)` | 子命令：父命令的 help 把它列在哪个标题下；不给，就排在各分组之后 |
+| `.help_options(HelpOptions)` | help 如何列出子命令：组内按声明或按名字，未分组命令的标题 |
+| `.help_epilogue(s)` | 子命令列表之后原样打印的一段：可照抄的例子、下一步读什么 |
+
+### 帮助的列表（自 0.0.7）
+
+`help`、`snapshot(app)` 与“缺子命令”的报错按同一份列表排列子命令，三者一致；解析不受影响，先声明的子命令仍然先匹配。
+
+- 子命令的 `.group(s)` 是它的标题。分组按第一个声明它的命令出现；没有分组的命令排在其后，`HelpOptions::ungrouped`
+  非空时给出它们的标题。
+- 组内与未分组之内按声明次序（`HelpOrder::declared`，缺省）或按名字（`HelpOrder::alphabetical`）。
+- 补全命令（`CompletionOptions::command`）当作先于其它命令声明的一个：缺省时排第一，与 0.0.6 的 help 相同；
+  `CompletionOptions::group` 给它标题，但不决定那个分组的位置。
+- 什么都没选时，help 与 0.0.6 逐字节相同；变化只有一处：`snapshot` 的子命令以补全命令开头（0.0.6 把它放在末尾）。
+  隐藏的命令不在列表里，也不再被“缺子命令”的报错点名。
+
+```cpp
+(void)app.completion({.command = "completion", .entry = "__complete", .group = "OTHER"})
+      .help_options({.order = cmdline::HelpOrder::alphabetical, .ungrouped = "MORE"})
+      .help_epilogue("EXAMPLES:\n    $ myapp auth add me\n")
+      .subcommand(cmdline::App("auth").group("START").description("accounts"))
+      .subcommand(cmdline::App("config").group("START").description("settings"));
+// SUBCOMMANDS:
+//   START:
+//     auth         accounts
+//     config       settings
+//   OTHER:
+//     completion   The completion script for a shell: bash, zsh, fish, powershell
+```
 
 ---
 
@@ -40,7 +71,7 @@
 
 **Option**：`.short_name(c)` `.long_opt(s)` `.help(s)` `.takes_value(bool)` `.value_name(s)` `.multiple(bool)` `.global(bool)` `.values({...})` `.value_hint(h)` `.complete(fn)`
 
-**App**（子命令）：`.hidden(bool)`；根命令：`.completion(options)`（见“Shell 补全”）
+**App**（子命令）：`.hidden(bool)` `.group(s)`；根命令：`.completion(options)`（见“Shell 补全”） `.help_options(HelpOptions)` `.help_epilogue(s)`
 
 ---
 
@@ -243,7 +274,7 @@ app.subcommand(cmdline::App("add").description("Add").arg(cmdline::Arg("x").requ
 | `completions::render(answer)` | `Answer` → 上述文本协议 |
 | `completions::adapter(shell, program, entry)` | 某个 shell 的适配脚本 |
 | `completions::classify(word, isSubcommand)` | 一个词对一个命令的含义：`--`、长选项（含 `--k=v`）、短选项、子命令、位置参数；解析与补全共用 |
-| `snapshot(app)` | 命令树快照（自 0.0.5）：每个命令含自己的 `-h`/`--help`，有版本的命令含 `--version`；隐藏命令不在其中 |
+| `snapshot(app)` | 命令树快照（自 0.0.5）：每个命令含自己的 `-h`/`--help`，有版本的命令含 `--version`；隐藏命令不在其中；子命令的次序与 help 相同（自 0.0.7） |
 
 `generate_completions(cmd|app, shell[, out])` 与 `App::completions(shell)` 的签名不变，自 0.0.6 起输出适配脚本，而不是
 写出整棵命令树的脚本。
