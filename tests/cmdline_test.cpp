@@ -715,3 +715,75 @@ TEST(Help, TheListingDoesNotTouchTheParse) {
     EXPECT_EQ(names_in_the_snapshot(app), (std::vector<std::string>{"a", "b"}));
 }
 
+
+// -----------------------------------------------------------------------------
+// 0.1.0: groups as top-level sections, and flags answered before the action
+// -----------------------------------------------------------------------------
+TEST(Help, GroupsAsTopLevelSections) {
+    App app("prog");
+    (void)app.help_options({.groups_as_sections = true});
+    (void)app.subcommand(App("api").group("SUBCOMMANDS").description("the API"))
+          .subcommand(App("self").group("SELF MANAGEMENT").description("about gitany"))
+          .subcommand(App("asset").group("SUBCOMMANDS").description("assets"));
+    const std::string text = help_of(app);
+    EXPECT_NE(text.find("\nSUBCOMMANDS:\n" + line("api", "the API") + line("asset", "assets")
+                        + "\nSELF MANAGEMENT:\n" + line("self", "about gitany")),
+              std::string::npos) << text;
+    EXPECT_EQ(text.find("SUBCOMMANDS:\n  SUBCOMMANDS:"), std::string::npos) << text;
+}
+
+TEST(Help, NoGroupKeepsTheOneSubcommandsHeading) {
+    App app("prog");
+    (void)app.help_options({.groups_as_sections = true});
+    (void)app.subcommand(App("go").description("go"));
+    EXPECT_NE(help_of(app).find("SUBCOMMANDS:\n" + line("go", "go")), std::string::npos);
+}
+
+TEST(Flags, AnsweredWithTheDottedPathBeforeTheAction) {
+    App app("prog");
+    int action = 0;
+    std::string seen;
+    App self("self");
+    (void)self.subcommand("history").action([&](const ParsedArgs&) { ++action; return 0; });
+    (void)app.subcommand(std::move(self));
+    (void)app.answer_flag("agent-skill-doc", "print the skill", [&](std::string_view path, const ParsedArgs&) {
+        seen = std::string(path);
+        return 7;
+    });
+    auto parsed = app.parse_from(Argv{"prog", "self", "history", "--agent-skill-doc"});
+    ASSERT_TRUE(parsed) << parsed.error();
+    EXPECT_EQ(parsed->command_path(), "self.history");
+    ASSERT_TRUE(app.answer_flags(*parsed));
+    EXPECT_EQ(*app.answer_flags(*parsed), 7);
+    EXPECT_EQ(seen, "self.history");
+    EXPECT_EQ(app.run(*parsed), 0);       // explicit two-phase: run is the action
+    EXPECT_EQ(action, 1);
+    EXPECT_EQ(app.run(Argv{"prog", "self", "history", "--agent-skill-doc"}), 7);
+    EXPECT_EQ(action, 1);                 // run(argv) answered instead of acting
+}
+
+TEST(Flags, HelpWinsAndTheActionDoesNotRun) {
+    App app("prog");
+    int action = 0;
+    int answered = 0;
+    (void)app.subcommand("go").action([&](const ParsedArgs&) { ++action; return 0; });
+    (void)app.answer_flag("agent-skill-doc", "print the skill", [&](std::string_view, const ParsedArgs&) {
+        ++answered;
+        return 7;
+    });
+    testing::internal::CaptureStdout();
+    EXPECT_EQ(app.run(Argv{"prog", "go", "--agent-skill-doc", "--help"}), 0);
+    (void)testing::internal::GetCapturedStdout();
+    EXPECT_EQ(answered, 0);
+    EXPECT_EQ(action, 0);
+}
+
+TEST(Flags, AnUnsetFlagIsNotAnswered) {
+    App app("prog");
+    (void)app.answer_flag("agent-skill-doc", "print the skill", [](std::string_view, const ParsedArgs&) {
+        return 7;
+    });
+    auto parsed = app.parse_from(Argv{"prog"});
+    ASSERT_TRUE(parsed);
+    EXPECT_FALSE(app.answer_flags(*parsed));
+}

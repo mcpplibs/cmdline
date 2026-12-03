@@ -93,6 +93,17 @@ export struct ParsedArgs {
         if (subcommand_matches) return std::cref(*subcommand_matches);
         return std::nullopt;
     }
+    /// The dotted path the words named, root first (`self.auth`, `pr.create`);
+    /// empty for the root itself. What an answerer of a global flag is told.
+    [[nodiscard]] std::string command_path() const {
+        std::string path;
+        for (const ParsedArgs* level = this; level && level->has_subcommand();
+             level = level->subcommand_matches.get()) {
+            if (!path.empty()) path += '.';
+            path += level->subcommand_name_;
+        }
+        return path;
+    }
 };
 
 export using ParseResult = std::expected<ParsedArgs, ParseError>;

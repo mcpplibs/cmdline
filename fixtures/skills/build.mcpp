@@ -1,0 +1,8 @@
+import std;
+import mcpplibs.mplugin.cmdline;
+
+int main() {
+    mcpplibs::mplugin::cmdline::options o;
+    o.name_space = "fixture::skills";   // the generated table's namespace
+    return mcpplibs::mplugin::cmdline::embed(o) ? 0 : 1;
+}

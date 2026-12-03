@@ -1,0 +1,10 @@
+[package]
+name    = "skills-fixture"
+version = "0.1.0"
+
+[dependencies]
+cmdline = { path = "../..", features = ["agent-skills"] }
+
+[targets.skills-fixture]
+kind = "bin"
+main = "src/main.cpp"

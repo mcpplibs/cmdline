@@ -10,8 +10,15 @@ env:
 
 jobs:
   build:
-    name: build + test (linux x86_64, mcpp)
-    runs-on: ubuntu-latest
+    name: build + test (${{ matrix.os }}, mcpp)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -30,17 +37,19 @@ jobs:
             sleep 30
           done
 
-      # Cache mcpp's self-bootstrapped sandbox (toolchain, binutils, ninja,
-      # patchelf). The toolchain set is pinned by the mcpp in .xlings.json,
-      # so its version keys the cache.
-      - name: Cache mcpp sandbox
-        uses: actions/cache@v4
-        with:
-          path: ~/.xlings/data/xpkgs/xim-x-mcpp/2026.11.8.1/registry
-          key: mcpp-sandbox-${{ runner.os }}-mcpp2026.11.8.1
-
       - name: Build with mcpp
         run: mcpp build
 
+      - name: Build the optional agent-skills module
+        run: mcpp build --features agent-skills
+
       - name: Run tests
         run: mcpp test
+
+      # The build helper is a package of its own; this fixture proves the
+      # re-export, the standard layout and the generated header on all three.
+      - name: Build the skills fixture
+        run: |
+          cd fixtures/skills
+          mcpp build
+          ./target/*/bin/skills-fixture*
