@@ -15,8 +15,8 @@
 - **help 就是列表** — `.group()` 标题、`.help_options({.order, .ungrouped, .groups_as_sections})`、`.help_epilogue()`；help、补全候选和“缺子命令”的报错一致。
 - **Shell 补全** — `app.completion()`；程序用自己的命令树回答 `__complete`，bash/zsh/fish/PowerShell 适配脚本不含命令表。
 - **动作前应答的 flag** — `answer_flag(name, help, fn)`；`parse` → `answer_flags(parsed)` → action。`--help` 仍优先。
-- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`，从构建期嵌入的 sheets 回答 `--agent-skill-doc`；不安装就没有这个 flag。
-- **构建 helper** — `mcpp/cmdline/` 是独立构建包（`mcpplibs.mplugin.cmdline`），由 runtime 包 re-export：`build.mcpp` 引入它，把 `docs/<app>-skills` 嵌成 `sheet[]`。一个函数开启，路径/上限都可覆盖。
+- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`，运行时读取 `docs/<app>-skills` 回答 `--agent-skill-doc`。不需要构建程序、不生成头文件、不做嵌入；程序若已有 sheets，传 `find`/`index` 即可。
+- **C++ Modules** — 库与可选模块都是 module，没有头文件。
 
 ## 要求
 
@@ -30,7 +30,7 @@ mcpp test
 mcpp build --features agent-skills     # 可选的运行时模块
 ```
 
-库的测试是 `tests/` 下的 gtest 用例；`fixtures/skills` 是一个小程序，构建 `sheet[]` 表并回答它。
+库的测试是 `tests/` 下的 gtest 用例；`fixtures/skills` 是一个小程序，创建标准布局并回答它——没有构建程序，也没有生成文件。
 
 ## 一个程序
 
@@ -61,25 +61,21 @@ app.subcommand(App("run").group("SUBCOMMANDS").description("run a job"));
 app.subcommand(App("self").group("SELF MANAGEMENT").description("manage the tool"));
 ```
 
-`--agent-skill-doc` 与构建期表：
-
-```cpp
-// build.mcpp
-import mcpplibs.mplugin.cmdline;
-int main() { return mcpplibs::mplugin::cmdline::embed_default() ? 0 : 1; }
-```
+`--agent-skill-doc` 从标准布局读取（运行时）：
 
 ```cpp
 // src/skills.cppm
-module;
-#include "sheets.h"
 export module myapp.skills;
 import mcpplibs.cmdline;
 import mcpplibs.cmdline.agent_skills;
 
 export void install(mcpplibs::cmdline::App& app) {
-    mcpplibs::cmdline::agent_skills::install_default(app, myapp::skills::sheets,
-        {.root_commands = {"run", "self"}, .self_commands = {"version"}});
+    mcpplibs::cmdline::agent_skills::install_default(app, {
+        .root = "docs/myapp-skills",              // 留空 = docs/<app>-skills
+        .app = "myapp",
+        .root_commands = {"run", "self"},
+        .self_commands = {"version"},
+    });
 }
 ```
 

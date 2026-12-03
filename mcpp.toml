@@ -25,16 +25,10 @@ default = []
 
 # The Agent Skills convention of --agent-skill-doc (module
 # mcpplibs.cmdline.agent_skills): opt-in, so a CLI that does not use it
-# links neither the module nor the flag. The sheets themselves are built by
-# mcpp/mcpplibs.mplugin.cmdline, re-exported by this package.
+# links neither the module nor the flag. The module reads the standard
+# layout at run time; there is no build program and no generated file.
 [features.agent-skills]
 sources = ["src/agent_skills.cppm"]
-
-# The build helper (module mcpplibs.mplugin.cmdline) lives in mcpp/cmdline/ as
-# its own package; this re-export is what lets a consumer's build.mcpp import
-# it with no second dependency, the shape slint-m uses for its rule.
-[build-dependencies]
-mcpplibs.mplugin.cmdline = { path = "mcpp/cmdline", host-module = true, reexport = true }
 
 [dev-dependencies]
 gtest = "1.15.2"

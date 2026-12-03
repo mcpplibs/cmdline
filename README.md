@@ -24,11 +24,9 @@ an action returns the process status.
 - **Flags answered before the action** — `answer_flag(name, help, fn)`; `parse` →
   `answer_flags(parsed)` → the action. `--help` still wins.
 - **Agent Skills (optional)** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`
-  answers `--agent-skill-doc` from sheets a build program embeds; do not install it and the flag
-  does not exist.
-- **Build helper** — `mcpp/cmdline/` is a separate build package
-  (`mcpplibs.mplugin.cmdline`), re-exported by this one: `build.mcpp` imports it and embeds
-  `docs/<app>-skills` as a `sheet[]` table. One function, or every path/limit overridden.
+  answers `--agent-skill-doc` by reading `docs/<app>-skills` at run time. No build program, no
+  generated header, no embedding: the module is the whole feature. A program that already owns its
+  sheets passes `find`/`index` instead.
 
 ## Requirements
 
@@ -43,7 +41,7 @@ mcpp build --features agent-skills     # the optional runtime module
 ```
 
 The library's own tests are gtest cases under `tests/`; `fixtures/skills` is a small program that
-builds a `sheet[]` table and answers it.
+creates a standard layout and answers it — with no build program and no generated file.
 
 ## A program
 
@@ -74,25 +72,21 @@ app.subcommand(App("run").group("SUBCOMMANDS").description("run a job"));
 app.subcommand(App("self").group("SELF MANAGEMENT").description("manage the tool"));
 ```
 
-`--agent-skill-doc` on a build-program-generated table:
-
-```cpp
-// build.mcpp
-import mcpplibs.mplugin.cmdline;
-int main() { return mcpplibs::mplugin::cmdline::embed_default() ? 0 : 1; }
-```
+`--agent-skill-doc` from the standard layout (read at run time):
 
 ```cpp
 // src/skills.cppm
-module;
-#include "sheets.h"
 export module myapp.skills;
 import mcpplibs.cmdline;
 import mcpplibs.cmdline.agent_skills;
 
 export void install(mcpplibs::cmdline::App& app) {
-    mcpplibs::cmdline::agent_skills::install_default(app, myapp::skills::sheets,
-        {.root_commands = {"run", "self"}, .self_commands = {"version"}});
+    mcpplibs::cmdline::agent_skills::install_default(app, {
+        .root = "docs/myapp-skills",          // or leave empty: docs/<app>-skills
+        .app = "myapp",
+        .root_commands = {"run", "self"},
+        .self_commands = {"version"},
+    });
 }
 ```
 
