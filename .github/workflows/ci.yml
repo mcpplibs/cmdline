@@ -60,4 +60,4 @@ jobs:
         run: |
           cd fixtures/skills
           mcpp build
-          ./target/*/bin/skills-fixture*
+          "$(find target -type f -path '*/bin/skills-fixture*' | head -1)"

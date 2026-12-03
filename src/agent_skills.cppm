@@ -127,29 +127,28 @@ void install_default(App& app, const Sheet (&sheets)[N], default_options o = {})
         if (path.empty()) path = "root";
         const bool root = path == "root";
         if (!root && path != "self") return {};
-        std::vector<std::string_view> commands;
+        std::string text;
+        const std::string prefix = root ? name + " " : name + " self ";
+        const auto append = [&](std::string_view command) {
+            const auto skill = lookup_key(command);
+            if (!skill) return;
+            const auto skill_name = detail::frontmatter_field(*skill, "name");
+            const auto description = detail::frontmatter_field(*skill, "description");
+            if (skill_name.empty()) return;
+            text += "| `" + prefix + std::string(command) + " --agent-skill-doc` | "
+                  + std::string(skill_name) + " | " + std::string(description) + " |\n";
+        };
         if (root) {
             if (!root_commands.empty()) {
-                for (const auto& command : root_commands) commands.push_back(command);
+                for (const auto& command : root_commands) append(command);
             } else {
                 for (const auto& row : sheets) {
                     const std::string_view key(row.key);
-                    if (key != "root" && key.find('.') == std::string_view::npos) commands.push_back(key);
+                    if (key != "root" && key.find('.') == std::string_view::npos) append(key);
                 }
             }
         } else {
-            for (const auto& command : self_commands) commands.push_back(command);
-        }
-        std::string text;
-        const std::string prefix = root ? name + " " : name + " self ";
-        for (const std::string_view command : commands) {
-            const auto skill = lookup_key(command);
-            if (!skill) continue;
-            const auto skill_name = detail::frontmatter_field(*skill, "name");
-            const auto description = detail::frontmatter_field(*skill, "description");
-            if (skill_name.empty()) continue;
-            text += "| `" + prefix + std::string(command) + " --agent-skill-doc` | "
-                  + std::string(skill_name) + " | " + std::string(description) + " |\n";
+            for (const auto& command : self_commands) append(command);
         }
         if (text.empty()) return {};
         return "\n## " + std::string(root ? "The skills in this binary" : "The skills under `" + name + " self`")
