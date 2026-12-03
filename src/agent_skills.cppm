@@ -1,15 +1,16 @@
 // The Agent Skills convention of --agent-skill-doc, as an optional module.
 //
-// The default is RUNTIME DISCOVERY: `install_default(app)` reads
-// `docs/<app>-skills/<app>/SKILL.md` and its siblings from the filesystem and
-// answers the flag from them. No build program, no generated header, no
-// embedding step: a repository checkout, an installed share directory, or a
-// path the caller names is enough. An application that already has its sheets
-// (a generated module, a resource, a database) calls `install` with its own
-// `find`/`index` instead.
+// The RECOMMENDED default is build-time: `mcpplibs.mplugin.cmdline` renders
+// `docs/<app>-skills` into a C++ module (`<app>.skills`) with a `sheet[]`
+// table, and `install_default(app, <that module>::sheets, ...)` answers from
+// it. The table is in the binary; there is no header and no run-time file read.
+//
+// `install_runtime` is the optional fallback for development: it reads the
+// same layout from disk at install. It is not recommended for a release — the
+// binary and its skills can then disagree — and it is never the default.
 //
 // This file is compiled only when the package's `agent-skills` feature is on;
-// a CLI that does not call `install`/`install_default` has no such flag.
+// a CLI that does not call `install` has no such flag.
 export module mcpplibs.cmdline.agent_skills;
 
 import std;
@@ -149,11 +150,66 @@ inline void install(App& app, options o = {}) {
                     });
 }
 
-/// Register the flag and read the standard layout at this moment. The
-/// filesystem is read once, at install; an answer then touches no file. A root
-/// that is absent falls back to `AGENTS.md` (root only), and a layout that has
-/// neither leaves the flag answering 2 with the path it looked for.
-inline void install_default(App& app, options o = {}) {
+/// The RECOMMENDED default: the sheets were rendered at build time into a
+/// module by `mcpplibs.mplugin.cmdline`, and this reads its `sheet[]` table
+/// (rows of key/data/size) once, at install. No filesystem, no build work at
+/// run time. `root`/`agents_file`/`fallback_agents` are ignored here; the
+/// generated table already applied them.
+template <class Sheet, std::size_t N>
+void install_default(App& app, const Sheet (&sheets)[N], options o = {}) {
+    std::map<std::string, std::string_view, std::less<>> index_of;
+    for (const auto& row : sheets) index_of.emplace(row.key, std::string_view(reinterpret_cast<const char*>(row.data), row.size));
+    const auto lookup = [index_of](std::string_view key) -> std::optional<std::string_view> {
+        if (const auto it = index_of.find(key); it != index_of.end()) return it->second;
+        return std::nullopt;
+    };
+    auto find = [lookup](std::string_view path) -> std::optional<std::string_view> {
+        if (path.empty()) path = "root";
+        if (auto skill = lookup(path)) return detail::body(*skill);
+        while (true) {
+            const auto dot = path.rfind('.');
+            if (dot == std::string_view::npos) return std::nullopt;
+            path = path.substr(0, dot);
+            if (auto skill = lookup(path)) return detail::body(*skill);
+        }
+    };
+    auto index = [index_of, lookup, root_commands = std::move(o.root_commands),
+                  self_commands = std::move(o.self_commands), name = std::string(app.name())](std::string_view path) -> std::string {
+        if (path.empty()) path = "root";
+        const bool root = path == "root";
+        if (!root && path != "self") return {};
+        std::string text;
+        const std::string prefix = root ? name + " " : name + " self ";
+        const auto append = [&](std::string_view command) {
+            const auto skill = lookup(command);
+            if (!skill) return;
+            const auto skill_name = detail::frontmatter_field(*skill, "name");
+            const auto description = detail::frontmatter_field(*skill, "description");
+            if (skill_name.empty()) return;
+            text += "| `" + prefix + std::string(command) + " --agent-skill-doc` | "
+                  + std::string(skill_name) + " | " + std::string(description) + " |\n";
+        };
+        if (root) {
+            if (!root_commands.empty()) {
+                for (const auto& command : root_commands) append(command);
+            } else {
+                for (const auto& [key, _] : index_of)
+                    if (key != "root" && key.find('.') == std::string::npos) append(key);
+            }
+        } else {
+            for (const auto& command : self_commands) append(command);
+        }
+        if (text.empty()) return {};
+        return "\n## " + std::string(root ? "The skills in this binary" : "The skills under `" + name + " self`")
+             + "\n\n| command | skill | use it when |\n|---|---|---|\n" + text;
+    };
+    install(app, options{.flag = o.flag, .help = o.help, .find = std::move(find), .index = std::move(index)});
+}
+
+/// The OPTIONAL runtime fallback: read the standard layout from disk at this
+/// moment. Useful for development and for a program that ships its docs, but
+/// not recommended for a release: the binary and its skills can then disagree.
+inline void install_runtime(App& app, options o = {}) {
     const std::string app_name = o.app.empty() ? std::string(app.name()) : o.app;
     auto sheets = std::make_shared<std::map<std::string, std::string, std::less<>>>(detail::scan(o, app_name));
     const auto lookup = [sheets](std::string_view key) -> std::optional<std::string_view> {

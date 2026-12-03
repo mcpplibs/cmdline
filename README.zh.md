@@ -15,7 +15,8 @@
 - **help 就是列表** — `.group()` 标题、`.help_options({.order, .ungrouped, .groups_as_sections})`、`.help_epilogue()`；help、补全候选和“缺子命令”的报错一致。
 - **Shell 补全** — `app.completion()`；程序用自己的命令树回答 `__complete`，bash/zsh/fish/PowerShell 适配脚本不含命令表。
 - **动作前应答的 flag** — `answer_flag(name, help, fn)`；`parse` → `answer_flags(parsed)` → action。`--help` 仍优先。
-- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`，运行时读取 `docs/<app>-skills` 回答 `--agent-skill-doc`。不需要构建程序、不生成头文件、不做嵌入；程序若已有 sheets，传 `find`/`index` 即可。
+- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`。默认构建期：`mcpplibs.mplugin.cmdline` 把 `docs/<app>-skills` 渲染成 C++ module（`<app>.skills`），`sheet[]` 表在二进制里；不生成头文件，开发者只 import module。运行时读取（`install_runtime`）保留，但不推荐用于发布。
+- **构建 helper** — `mcpp/cmdline/` 是独立构建包（`mcpplibs.mplugin.cmdline`），由 runtime 包 re-export；消费者的 `build.mcpp` 直接 import，不需要第二条依赖。它写 module 并用 `mcpp::source` 加入构建，不碰 include 路径。
 - **C++ Modules** — 库与可选模块都是 module，没有头文件。
 
 ## 要求
@@ -30,7 +31,7 @@ mcpp test
 mcpp build --features agent-skills     # 可选的运行时模块
 ```
 
-库的测试是 `tests/` 下的 gtest 用例；`fixtures/skills` 是一个小程序，创建标准布局并回答它——没有构建程序，也没有生成文件。
+库的测试是 `tests/` 下的 gtest 用例；`fixtures/skills` 是一个小程序，`build.mcpp` 把三份文档渲染成 `fixture.skills` 并回答——没有头文件。
 
 ## 一个程序
 
@@ -61,23 +62,33 @@ app.subcommand(App("run").group("SUBCOMMANDS").description("run a job"));
 app.subcommand(App("self").group("SELF MANAGEMENT").description("manage the tool"));
 ```
 
-`--agent-skill-doc` 从标准布局读取（运行时）：
+`--agent-skill-doc` 从构建期 module 读取（推荐的默认）：
 
 ```cpp
-// src/skills.cppm
-export module myapp.skills;
-import mcpplibs.cmdline;
-import mcpplibs.cmdline.agent_skills;
-
-export void install(mcpplibs::cmdline::App& app) {
-    mcpplibs::cmdline::agent_skills::install_default(app, {
-        .root = "docs/myapp-skills",              // 留空 = docs/<app>-skills
-        .app = "myapp",
-        .root_commands = {"run", "self"},
-        .self_commands = {"version"},
-    });
+// build.mcpp
+import mcpplibs.mplugin.cmdline;
+int main() {
+    mcpplibs::mplugin::cmdline::options o;
+    o.app = "myapp", o.module_name = "myapp.skills", o.name_space = "myapp::skills";
+    return mcpplibs::mplugin::cmdline::embed(o) ? 0 : 1;
 }
 ```
+
+```cpp
+// src/skills.cppm — 没有头文件：import 生成的 module
+export module myapp.install;
+import mcpplibs.cmdline;
+import mcpplibs.cmdline.agent_skills;
+import myapp.skills;   // build.mcpp 生成
+
+export void install(mcpplibs::cmdline::App& app) {
+    mcpplibs::cmdline::agent_skills::install_default(app, myapp::skills::sheets,
+        {.root_commands = {"run", "self"}, .self_commands = {"version"}});
+}
+```
+
+开发期的回退（永远不是默认）：`install_runtime(app, {.root = "docs/myapp-skills", ...})`
+在 install 时从磁盘读取同样的布局。
 
 ## 文档
 
