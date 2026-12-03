@@ -159,16 +159,16 @@ inline void install_default(App& app, options o = {}) {
     const auto lookup = [sheets](std::string_view key) -> std::optional<std::string_view> {
         const auto it = sheets->find(key);
         if (it == sheets->end()) return std::nullopt;
-        return detail::body(it->second);
+        return std::string_view(it->second);
     };
     auto find = [lookup](std::string_view path) -> std::optional<std::string_view> {
         if (path.empty()) path = "root";
-        if (auto skill = lookup(path)) return skill;
+        if (auto skill = lookup(path)) return detail::body(*skill);
         while (true) {
             const auto dot = path.rfind('.');
             if (dot == std::string_view::npos) return std::nullopt;
             path = path.substr(0, dot);
-            if (auto skill = lookup(path)) return skill;
+            if (auto skill = lookup(path)) return detail::body(*skill);
         }
     };
     auto index = [sheets, lookup, root_commands = std::move(o.root_commands),
