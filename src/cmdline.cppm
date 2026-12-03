@@ -48,6 +48,12 @@ export enum class HelpOrder { declared, alphabetical };
 export struct HelpOptions {
     HelpOrder order = HelpOrder::declared;
     std::string ungrouped;
+    /// A group is a TOP-LEVEL section of its own (`SUBCOMMANDS:`,
+    /// `SELF MANAGEMENT:`), with its commands one level below it, rather than
+    /// a second-level heading under one `SUBCOMMANDS:` list. Commands without
+    /// a group are listed under `ungrouped`, or `SUBCOMMANDS` when it is empty.
+    /// A command's help with no groups is unchanged.
+    bool groups_as_sections = false;
 };
 export using detail::Arg;
 export using detail::Option;
@@ -55,6 +61,13 @@ export using detail::OptionValue;
 export using detail::ParseError;
 export using detail::ParseResult;
 export using detail::ParsedArgs;
+
+/// What answers a flag after the parse and before any action: the dotted
+/// command path (`self.auth`, `pr.create`), the parse the words produced, and
+/// the status to exit with when the flag is answered. `nullopt` leaves the
+/// flag to the next answerer (or to the action): one flag can have several
+/// readers, and the first that answers wins.
+export using FlagAnswer = std::function<std::optional<int>(std::string_view, const ParsedArgs&)>;
 
 export class App {
     template <typename> friend class AppItemBuilder;
@@ -69,7 +82,7 @@ public:
     App(const App& other) : name_(other.name_), version_(other.version_), description_(other.description_), author_(other.author_),
         args_(other.args_), options_(other.options_), subcommands_(other.subcommands_), action_(other.action_),
         hidden_(other.hidden_), completion_(other.completion_), group_(other.group_), help_options_(other.help_options_),
-        epilogue_(other.epilogue_) {}
+        epilogue_(other.epilogue_), answerers_(other.answerers_) {}
     App& operator=(const App& other) {
         if (this == &other) return *this;
         name_ = other.name_;
@@ -85,8 +98,12 @@ public:
         group_ = other.group_;
         help_options_ = other.help_options_;
         epilogue_ = other.epilogue_;
+        answerers_ = other.answerers_;
         return *this;
     }
+
+    /// The program name this tree was declared with.
+    [[nodiscard]] std::string_view name() const { return name_; }
 
     /// The command is not listed: not in help, not among completions. It
     /// parses and runs as any other (an internal command, a deprecated
@@ -165,6 +182,32 @@ public:
         else
             action_ = [f = std::forward<Fn>(fn)](const ParsedArgs& p) mutable { return static_cast<int>(f(p)); };
         return *this;
+    }
+
+    /// A flag answered after the parse and before the action (a manual page,
+    /// a schema, an agent skill: things an action must not need an account or
+    /// a network for). The flag is global — it parses at any depth — and
+    /// listed with the options, where `help` says what it prints. The answerer
+    /// sees the dotted path; `nullopt` passes the flag on.
+    [[nodiscard]] App& answer_flag(std::string_view name, std::string_view help, FlagAnswer answer) {
+        Option opt(name);
+        opt.help_ = help;
+        opt.global_ = true;
+        options_.push_back(std::move(opt));
+        answerers_.push_back({std::string(name), std::move(answer)});
+        return *this;
+    }
+
+    /// Answers the registered flags set in `parsed`, in registration order.
+    /// Call it after `parse` and before building what an action needs; the
+    /// status is the one the first answerer returned. `run(parsed)` does not
+    /// answer — it runs the action — so a two-phase caller answers once.
+    [[nodiscard]] std::optional<int> answer_flags(const ParsedArgs& parsed) const {
+        const std::string path = parsed.command_path();
+        for (const auto& entry : answerers_)
+            if (parsed.is_flag_set(entry.name))
+                if (auto status = entry.answer(path, parsed)) return status;
+        return std::nullopt;
     }
 
     [[nodiscard]] ParseResult parse(int argc, char* argv[]) const {
@@ -249,17 +292,36 @@ public:
                                      && (program_name.empty() || program_name == name_);
         const auto commands = listed(*this, listsCompletion);
         if (!commands.empty()) {
-            std::println("\nSUBCOMMANDS:");
-            std::string_view heading; // the heading the last line was listed under
-            for (const auto& c : commands) {
-                const std::string_view under = c.group.empty() ? std::string_view(help_options_.ungrouped) : c.group;
-                if (under != heading) {
-                    if (!under.empty()) std::println("  {}:", under);
-                    heading = under;
+            const bool any_group = std::ranges::any_of(commands, [](const Listed& c) { return !c.group.empty(); });
+            if (!help_options_.groups_as_sections || !any_group) {
+                std::println("\nSUBCOMMANDS:");
+                std::string_view heading;
+                for (const auto& c : commands) {
+                    const std::string_view under = c.group.empty() ? std::string_view(help_options_.ungrouped) : c.group;
+                    if (under != heading) {
+                        if (!under.empty()) std::println("  {}:", under);
+                        heading = under;
+                    }
+                    std::string padded(c.name);
+                    while (padded.size() < 12) padded += ' ';
+                    std::println("    {} {}", padded, c.description);
                 }
-                std::string padded(c.name);
-                while (padded.size() < 12) padded += ' ';
-                std::println("    {} {}", padded, c.description);
+            } else {
+                // One top-level section per group: the heading the command's
+                // `group` names, nothing between it and the command's level.
+                std::string_view heading;
+                for (const auto& c : commands) {
+                    const std::string_view under = c.group.empty()
+                        ? (help_options_.ungrouped.empty() ? std::string_view("SUBCOMMANDS") : std::string_view(help_options_.ungrouped))
+                        : c.group;
+                    if (under != heading) {
+                        std::println("\n{}:", under);
+                        heading = under;
+                    }
+                    std::string padded(c.name);
+                    while (padded.size() < 12) padded += ' ';
+                    std::println("    {} {}", padded, c.description);
+                }
             }
         }
         if (!epilogue_.empty()) std::print("\n{}{}", epilogue_, epilogue_.ends_with('\n') ? "" : "\n");
@@ -304,6 +366,7 @@ private:
             std::println(std::cerr, "{}: see '{} --help'", name_, name_);
             return 2;
         }
+        if (auto status = answer_flags(*result)) return *status;
         return run(*result);
     }
 
@@ -536,6 +599,11 @@ private:
     std::vector<Option> options_;
     std::vector<App> subcommands_;
     std::function<int(const ParsedArgs&)> action_;
+    struct Answerer {
+        std::string name;
+        FlagAnswer answer;
+    };
+    std::vector<Answerer> answerers_;
     bool hidden_ = false;
     std::optional<CompletionOptions> completion_;
     std::string group_;

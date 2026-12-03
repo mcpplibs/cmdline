@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "cmdline"
-version     = "0.0.7"
+version     = "0.1.0"
 description = "A simple command-line parsing library/framework for modern C++"
 license     = "Apache-2.0"
 authors     = ["mcpplibs"]
@@ -9,6 +9,33 @@ repo        = "https://github.com/mcpplibs/cmdline"
 
 [targets.cmdline]
 kind = "lib"
+
+# The command tree, the parse, and help; no build system is involved.
+[build]
+sources = [
+    "src/cmdline.cppm",
+    "src/complete.cppm",
+    "src/completions.cppm",
+    "src/options.cppm",
+    "src/parse.cppm",
+]
+
+[features]
+default = []
+
+# The Agent Skills convention of --agent-skill-doc (module
+# mcpplibs.cmdline.agent_skills): opt-in, so a CLI that does not use it
+# links neither the module nor the flag. The default table is generated at
+# build time by mcpplibs.mplugin.cmdline as a C++ module (no header); the
+# module also offers a runtime filesystem fallback for development.
+[features.agent-skills]
+sources = ["src/agent_skills.cppm"]
+
+# The build helper (module mcpplibs.mplugin.cmdline) lives in mcpp/cmdline/ as
+# its own package; this re-export is what lets a consumer's build.mcpp import
+# it with no second dependency.
+[build-dependencies]
+mcpplibs.mplugin.cmdline = { path = "mcpp/cmdline", host-module = true, reexport = true }
 
 [dev-dependencies]
 gtest = "1.15.2"

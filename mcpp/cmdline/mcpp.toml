@@ -1,0 +1,28 @@
+# mcpplibs.mplugin.cmdline — the Agent Skills build helper of mcpplibs.cmdline.
+#
+# A build program imports the module (the runtime package re-exports this
+# package, so a consumer only depends on `cmdline`):
+#
+#   import mcpp;
+#   import mcpplibs.mplugin.cmdline;
+#   int main() { return mcpplibs::mplugin::cmdline::embed_default() ? 0 : 1; }
+#
+# It reads markdown and writes a `sheet[]` header: no translation unit, no
+# compiler rule, no command tree. Host module only: this package is never
+# linked into a program.
+[package]
+namespace   = "mcpplibs.mplugin"
+name        = "cmdline"
+version     = "0.1.0"
+standard    = "c++23"
+description = "The Agent Skills build helper of mcpplibs.cmdline: scan, validate and embed docs/<app>-skills as a sheet[] header"
+license     = "Apache-2.0"
+authors     = ["mcpplibs"]
+repo        = "https://github.com/mcpplibs/cmdline"
+platforms   = ["linux", "macos", "windows"]
+
+[targets.cmdline]
+kind = "lib"
+
+[build]
+sources = ["src/skills.cppm"]
