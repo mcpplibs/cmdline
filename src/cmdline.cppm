@@ -54,9 +54,14 @@ export struct HelpOptions {
     /// a group are listed under `ungrouped`, or `SUBCOMMANDS` when it is empty.
     /// A command's help with no groups is unchanged.
     bool groups_as_sections = false;
+    /// `tool help <command>...` is `tool <command>... --help`, and `tool help`
+    /// the root's help (0.3.0); `help` is listed with the subcommands. Read on
+    /// the root only.
+    bool help_command = false;
 };
 export using detail::Arg;
 export using detail::Option;
+export using mcpplibs::cmdline::Level;
 export using detail::OptionValue;
 export using detail::ParseError;
 export using detail::ParseResult;
@@ -142,7 +147,8 @@ public:
     App(const App& other) : name_(other.name_), version_(other.version_), description_(other.description_), author_(other.author_),
         args_(other.args_), options_(other.options_), subcommands_(other.subcommands_), action_(other.action_),
         hidden_(other.hidden_), completion_(other.completion_), group_(other.group_), help_options_(other.help_options_),
-        epilogue_(other.epilogue_), answerers_(other.answerers_) {}
+        epilogue_(other.epilogue_), answerers_(other.answerers_), aliases_(other.aliases_), level_(other.level_),
+        annotations_(other.annotations_), synonyms_(other.synonyms_) {}
     App& operator=(const App& other) {
         if (this == &other) return *this;
         name_ = other.name_;
@@ -159,6 +165,10 @@ public:
         help_options_ = other.help_options_;
         epilogue_ = other.epilogue_;
         answerers_ = other.answerers_;
+        aliases_ = other.aliases_;
+        level_ = other.level_;
+        annotations_ = other.annotations_;
+        synonyms_ = other.synonyms_;
         return *this;
     }
 
@@ -170,6 +180,35 @@ public:
     /// spelling).
     [[nodiscard]] App& hidden(bool hidden = true) {
         hidden_ = hidden;
+        return *this;
+    }
+    /// Another name the parse takes for this command (0.3.0): the help lists it
+    /// beside the name (`list, ls`), the parse reports the name
+    /// (`subcommand_name()`), a completion offers the name only. A name or an
+    /// alias two subcommands of one command share is refused when the second
+    /// is added (`std::invalid_argument`).
+    [[nodiscard]] App& alias(std::string_view name) {
+        aliases_.emplace_back(name);
+        return *this;
+    }
+    /// How far into its parent's help this command is listed (0.3.0).
+    [[nodiscard]] App& level(Level level) {
+        level_ = level;
+        return *this;
+    }
+    /// A fact of the program's about this command (0.3.0): carried into the
+    /// snapshot (`Command::annotations`), not interpreted, not printed.
+    [[nodiscard]] App& annotate(std::string_view key, std::string_view value) {
+        annotations_.emplace_back(key, value);
+        return *this;
+    }
+    /// Words that are not commands of this one, each with what to type instead
+    /// (0.3.0): another tool's verb (`uninstall` -> `remove`), a retired
+    /// command (`agent` -> `--agent-skill-doc`). Not parsed: the word is still
+    /// an unknown command, and its error says what to do (`ParseError::hint`);
+    /// nothing runs on the strength of a guess.
+    [[nodiscard]] App& synonyms(std::vector<std::pair<std::string, std::string>> words) {
+        for (auto& w : words) synonyms_.push_back(std::move(w));
         return *this;
     }
     /// Completion, built in (off unless asked for). A shell's adapter calls the
@@ -225,6 +264,7 @@ public:
     }
     [[nodiscard]] OptBuilder option(std::string_view name);
     [[nodiscard]] App& subcommand(App sub) {
+        check_names(sub.name_, sub.aliases_);
         subcommands_.push_back(std::move(sub));
         return *this;
     }
@@ -253,6 +293,7 @@ public:
         Option opt(name);
         opt.help_ = help;
         opt.global_ = true;
+        opt.answered_ = true;
         options_.push_back(std::move(opt));
         answerers_.push_back({std::string(name), std::move(answer)});
         return *this;
@@ -342,8 +383,18 @@ public:
     /// The same for the words of a command line, the program name first.
     int run(std::span<const std::string> args) const { return finish_run(parse_from(args)); }
 
-    void print_help(std::string_view program_name = "") const {
+    void print_help(std::string_view program_name = "") const { print_help(program_name, Level::common); }
+
+    /// The help, listing the options and subcommands at `upto` and below; when
+    /// some are left out, the last lines say how many and how to see them.
+    void print_help(std::string_view program_name, Level upto) const {
         std::string prog = program_name.empty() ? std::string(name_) : std::string(program_name);
+        std::size_t more = 0, expert = 0;
+        const auto shown = [&](Level level) {
+            if (level <= upto) return true;
+            ++(level == Level::more ? more : expert);
+            return false;
+        };
         if (!version_.empty()) std::println("{} {}", prog, version_);
         if (!description_.empty()) std::println("\n{}\n", description_);
         std::println("USAGE:");
@@ -353,6 +404,7 @@ public:
         if (!options_.empty()) {
             std::println("\nOPTIONS:");
             for (const auto& opt : options_) {
+                if (!shown(opt.level_)) continue;
                 std::string opt_str;
                 if (opt.short_) opt_str += std::format("-{}, ", opt.short_);
                 if (!opt.long_name.empty()) opt_str += "--" + opt.long_name;
@@ -364,7 +416,8 @@ public:
         }
         const bool listsCompletion = completion_ && !completion_->command.empty()
                                      && (program_name.empty() || program_name == name_);
-        const auto commands = listed(*this, listsCompletion);
+        auto commands = listed(*this, listsCompletion);
+        std::erase_if(commands, [&](const Listed& c) { return c.sub && !shown(c.sub->level_); });
         if (!commands.empty()) {
             const bool any_group = std::ranges::any_of(commands, [](const Listed& c) { return !c.group.empty(); });
             if (!help_options_.groups_as_sections || !any_group) {
@@ -376,7 +429,7 @@ public:
                         if (!under.empty()) std::println("  {}:", under);
                         heading = under;
                     }
-                    std::string padded(c.name);
+                    std::string padded = c.label();
                     while (padded.size() < 12) padded += ' ';
                     std::println("    {} {}", padded, c.description);
                 }
@@ -392,13 +445,17 @@ public:
                         std::println("\n{}:", under);
                         heading = under;
                     }
-                    std::string padded(c.name);
+                    std::string padded = c.label();
                     while (padded.size() < 12) padded += ' ';
                     std::println("    {} {}", padded, c.description);
                 }
             }
         }
         if (!epilogue_.empty()) std::print("\n{}{}", epilogue_, epilogue_.ends_with('\n') ? "" : "\n");
+        // What was left out, and the words that list it. Nothing when every
+        // option and command is listed: a tree with no levels prints as 0.2.0.
+        if (more) std::println("\n{} more not listed: '{} --help --all'", more, prog);
+        if (expert) std::println("{}{} for experts not listed: '{} --help --all --expert'", more ? "" : "\n", expert, prog);
     }
 
     [[nodiscard]] std::string completions(Shell shell) const;
@@ -429,6 +486,17 @@ private:
                 return std::unexpected(ParseError::make_completion());
             }
         }
+        // `help <command>...` (HelpOptions::help_command): the command's words,
+        // then `--help`, then what modifies a help (`--all`, `--expert`).
+        std::vector<std::string_view> rewritten;
+        if (help_options_.help_command && !tokens.empty() && tokens[0] == "help") {
+            for (const auto word : tokens.subspan(1))
+                if (!word.starts_with('-')) rewritten.push_back(word);
+            rewritten.emplace_back("--help");
+            for (const auto word : tokens.subspan(1))
+                if (word.starts_with('-')) rewritten.push_back(word);
+            tokens = rewritten;
+        }
         global_keys_t global_keys;
         global_opts_t global_opts;
         std::vector<Option> root_globals;
@@ -442,7 +510,9 @@ private:
             const ParseError& error = result.error();
             if (!error.is_error()) return 0;
             std::println(std::cerr, "{}: {}", name_, error.message);
-            if (!error.suggestions.empty()) {
+            if (!error.hint.empty()) {
+                std::println(std::cerr, "{}: to do that: {}", name_, error.hint);
+            } else if (!error.suggestions.empty()) {
                 const std::string_view what = error.code == "unknown-option" ? "option" : "command";
                 std::string names;
                 for (const auto& s : error.suggestions) names += (names.empty() ? "'" : ", '") + s + "'";
@@ -465,6 +535,15 @@ private:
         std::string_view name;
         std::string_view description;
         std::string_view group;
+        // What a line with no App behind it is: the completion printer or `help`.
+        bool help = false;
+        // The name and its aliases, as help shows them (`list, ls`).
+        [[nodiscard]] std::string label() const {
+            std::string out(name);
+            if (sub)
+                for (const auto& a : sub->aliases_) out += ", " + a;
+            return out;
+        }
     };
 
     // The subcommands a help lists, in its order: a group where the first
@@ -478,6 +557,8 @@ private:
         if (with_completion && app.completion_ && !app.completion_->command.empty())
             out.push_back({nullptr, app.completion_->command,
                            "The completion script for a shell: bash, zsh, fish, powershell", app.completion_->group});
+        if (app.help_options_.help_command)
+            out.push_back({nullptr, "help", "Print the help of a command: help <command>...", {}, true});
         for (const auto& sub : app.subcommands_) {
             if (sub.hidden_) continue;
             out.push_back({&sub, sub.name_, sub.description_, sub.group_});
@@ -505,6 +586,25 @@ private:
         for (const auto& sub : subcommands_)
             if (sub.name_ == name) return &sub;
         return nullptr;
+    }
+
+    [[nodiscard]] bool named(std::string_view word) const {
+        return name_ == word || std::ranges::find(aliases_, word) != aliases_.end();
+    }
+
+    // A subcommand's name or alias that another already has is a mistake in
+    // the tree, said when it is made: the parse would take the first and the
+    // second could never be reached. (Two subcommands with the same NAME and
+    // no aliases are left as 0.2.0 took them.)
+    void check_names(std::string_view name, const std::vector<std::string>& aliases) const {
+        for (const auto& sub : subcommands_) {
+            for (const auto& a : aliases)
+                if (sub.named(a))
+                    throw std::invalid_argument(std::format("{}: alias '{}' of '{}' is already a name of '{}'", name_, a, name, sub.name_));
+            for (const auto& a : sub.aliases_)
+                if (a == name)
+                    throw std::invalid_argument(std::format("{}: '{}' is already an alias of '{}'", name_, name, sub.name_));
+        }
     }
 
     static std::vector<std::string> split_command_line(std::string_view command_line) {
@@ -592,7 +692,15 @@ private:
                 continue;
             }
             if (token == "-h" || token == "--help") {
-                if (!detail::silent_parse) print_help(program_name);
+                // `--all` and `--expert` after it widen the help (0.3.0).
+                bool all = false, expert = false;
+                for (const auto rest : tokens.subspan(i + 1)) {
+                    if (rest == "--") break;
+                    all = all || rest == "--all";
+                    expert = expert || rest == "--expert";
+                }
+                if (!detail::silent_parse)
+                    print_help(program_name, all ? (expert ? Level::expert : Level::more) : Level::common);
                 return std::unexpected(ParseError::make_help());
             }
             if (token == "--version" && !version_.empty()) {
@@ -601,14 +709,14 @@ private:
             }
             if (!subcommands_.empty() && !token.starts_with('-')) {
                 for (const auto& sub : subcommands_) {
-                    if (sub.name_ == token) {
+                    if (sub.named(token)) {
                         result.subcommand_name_ = sub.name_;
                         auto sub_result = sub.parse_impl(std::format("{} {}", program_name, sub.name_), tokens.subspan(i + 1), global_keys, global_opts, root_global_options);
                         if (!sub_result) return sub_result;
                         result.subcommand_matches = std::make_unique<ParsedArgs>(std::move(*sub_result));
                         result.positionals = std::move(positionals);
                         for (auto& [k, v] : global_opts) result.opts[k] = std::move(v);
-                        return finish_parse(program_name, std::move(result));
+                        return finish_parse(program_name, std::move(result), root_global_options);
                     }
                 }
                 // A command that has subcommands and declares no argument has
@@ -616,9 +724,28 @@ private:
                 // positional no action read).
                 if (args_.empty()) {
                     std::vector<std::string_view> names;
-                    for (const auto& c : listed(*this, true)) names.push_back(c.name);
-                    return fail("unknown-command", std::format("unknown command '{}'", token),
-                                similar_names(token, names));
+                    for (const auto& c : listed(*this, true)) {
+                        names.push_back(c.name);
+                        if (c.sub)
+                            for (const auto& a : c.sub->aliases_) names.push_back(a);
+                    }
+                    // A close alias suggests its command, once (`lst` -> 'list', not 'list', 'ls').
+                    std::vector<std::string> suggestions;
+                    for (auto& near : similar_names(token, names)) {
+                        for (const auto& c : listed(*this, true))
+                            if (c.sub && std::ranges::find(c.sub->aliases_, near) != c.sub->aliases_.end()) near = std::string(c.name);
+                        if (std::ranges::find(suggestions, near) == suggestions.end()) suggestions.push_back(std::move(near));
+                    }
+                    for (const auto& [word, instead] : synonyms_) {
+                        if (word != token) continue;
+                        std::erase(suggestions, instead);
+                        suggestions.insert(suggestions.begin(), instead);
+                        ParseError error{.message = std::format("unknown command '{}'", token), .code = "unknown-command",
+                                         .command = std::string(program_name), .suggestions = std::move(suggestions),
+                                         .hint = std::format("{} {}", program_name, instead)};
+                        return std::unexpected(std::move(error));
+                    }
+                    return fail("unknown-command", std::format("unknown command '{}'", token), std::move(suggestions));
                 }
             }
             if (token.starts_with("--") && token.size() > 2) {
@@ -669,19 +796,31 @@ private:
                 }
                 continue;
             }
+            // The word that fills a trailing argument ends the options (0.3.0).
+            const std::size_t filling = positionals.size();
+            const Arg* filled = filling < args_.size() ? &args_[filling]
+                              : (!args_.empty() && args_.back().repeatable_ ? &args_.back() : nullptr);
             positionals.emplace_back(token);
+            if (filled && filled->trailing_) only_positionals = true;
         }
 
         result.positionals = std::move(positionals);
         for (auto& [k, v] : global_opts) result.opts[k] = std::move(v);
-        return finish_parse(program_name, std::move(result));
+        return finish_parse(program_name, std::move(result), root_global_options);
     }
 
-    ParseResult finish_parse(std::string_view program_name, ParsedArgs parsed) const {
+    ParseResult finish_parse(std::string_view program_name, ParsedArgs parsed,
+                             const std::vector<Option>& root_global_options = {}) const {
         auto fail = [program_name](std::string_view code, std::string message) -> ParseResult {
             return std::unexpected(ParseError{.message = std::move(message), .code = std::string(code),
                                               .command = std::string(program_name)});
         };
+        // A flag answered before the action (`answer_flag`) stands in for the
+        // arguments, as `--help` does (0.3.0): `tool remove --agent-skill-doc`
+        // is the sheet of `remove`, not "required argument 'package' missing".
+        const bool answering = std::ranges::any_of(root_global_options, [&](const Option& o) {
+            return o.answered_ && parsed.is_flag_set(option_key(o));
+        });
         for (std::size_t idx = 0; idx < parsed.positionals.size(); ++idx) {
             const Arg* argument = idx < args_.size() ? &args_[idx]
                                 : (!args_.empty() && args_.back().repeatable_ ? &args_.back() : nullptr);
@@ -692,7 +831,8 @@ private:
         for (std::size_t idx = 0; idx < args_.size(); ++idx) {
             const auto& argument = args_[idx];
             if (idx < parsed.positionals.size()) continue;
-            if (argument.required_) return fail("missing-argument", std::format("required argument '{}' missing", argument.name));
+            if (argument.required_ && !answering)
+                return fail("missing-argument", std::format("required argument '{}' missing", argument.name));
             if (!argument.default_val.empty()) parsed.positionals.push_back(argument.default_val);
         }
         parsed.positional_names_.reserve(args_.size());
@@ -729,6 +869,10 @@ private:
     std::string group_;
     HelpOptions help_options_;
     std::string epilogue_;
+    std::vector<std::string> aliases_;
+    Level level_ = Level::common;
+    std::vector<std::pair<std::string, std::string>> annotations_;
+    std::vector<std::pair<std::string, std::string>> synonyms_;
 };
 
 // CRTP base: shared transition methods and parent/commit management for OptBuilder & ArgBuilder.
@@ -789,6 +933,9 @@ public:
     OptBuilder& values(std::vector<std::string> v) { (void)option_.values(std::move(v)); return *this; }
     OptBuilder& value_hint(ValueHint h)        { (void)option_.value_hint(h); return *this; }
     OptBuilder& complete(Candidates c)         { (void)option_.complete(std::move(c)); return *this; }
+    OptBuilder& complete(DescribedCandidates c) { (void)option_.complete(std::move(c)); return *this; }
+    OptBuilder& level(Level l)                 { (void)option_.level(l); return *this; }
+    OptBuilder& annotate(std::string_view k, std::string_view v) { (void)option_.annotate(k, v); return *this; }
 
 private:
     void do_commit() { parent_->options_.push_back(std::move(option_)); }
@@ -813,6 +960,8 @@ public:
     ArgBuilder& values(std::vector<std::string> v) { (void)arg_.values(std::move(v)); return *this; }
     ArgBuilder& value_hint(ValueHint h)           { (void)arg_.value_hint(h); return *this; }
     ArgBuilder& complete(Candidates c)            { (void)arg_.complete(std::move(c)); return *this; }
+    ArgBuilder& complete(DescribedCandidates c)   { (void)arg_.complete(std::move(c)); return *this; }
+    ArgBuilder& trailing(bool t = true)           { (void)arg_.trailing(t); return *this; }
 
 private:
     void do_commit() { parent_->args_.push_back(std::move(arg_)); }
@@ -838,6 +987,13 @@ public:
     SubcommandBuilder& description(std::string_view d) { (void)sub_.description(d); return *this; }
     SubcommandBuilder& hidden(bool h = true)           { (void)sub_.hidden(h); return *this; }
     SubcommandBuilder& group(std::string_view g)           { (void)sub_.group(g); return *this; }
+    SubcommandBuilder& alias(std::string_view a) {
+        parent_->check_names(sub_.name_, {std::string(a)});
+        (void)sub_.alias(a);
+        return *this;
+    }
+    SubcommandBuilder& level(Level l)                      { (void)sub_.level(l); return *this; }
+    SubcommandBuilder& annotate(std::string_view k, std::string_view v) { (void)sub_.annotate(k, v); return *this; }
     SubcommandBuilder& arg(Arg argument)               { (void)sub_.arg(std::move(argument)); return *this; }
     SubcommandArgBuilder arg(std::string_view name);
     SubcommandBuilder& option(Option opt)              { (void)sub_.option(std::move(opt)); return *this; }
@@ -856,6 +1012,7 @@ private:
     void commit() {
         if (parent_ && !committed_) { parent_->subcommands_.push_back(std::move(sub_)); committed_ = true; }
     }
+    friend class App;
     App* parent_;
     App sub_;
     bool committed_ = false;
@@ -877,6 +1034,8 @@ public:
     SubcommandArgBuilder& values(std::vector<std::string> v) { (void)arg_.values(std::move(v)); return *this; }
     SubcommandArgBuilder& value_hint(ValueHint h)           { (void)arg_.value_hint(h); return *this; }
     SubcommandArgBuilder& complete(Candidates c)            { (void)arg_.complete(std::move(c)); return *this; }
+    SubcommandArgBuilder& complete(DescribedCandidates c)   { (void)arg_.complete(std::move(c)); return *this; }
+    SubcommandArgBuilder& trailing(bool t = true)           { (void)arg_.trailing(t); return *this; }
     SubcommandArgBuilder arg(std::string_view name)         { commit(); return sb_->arg(name); }
     template <typename Fn>
     App& action(Fn&& fn) { commit(); return sb_->action(std::forward<Fn>(fn)); }
@@ -892,7 +1051,10 @@ private:
     friend class SubcommandBuilder;
 };
 
-inline SubcommandBuilder App::subcommand(std::string_view name) { return SubcommandBuilder(this, App(name)); }
+inline SubcommandBuilder App::subcommand(std::string_view name) {
+    check_names(name, {});
+    return SubcommandBuilder(this, App(name));
+}
 inline OptBuilder App::option(std::string_view name) { return OptBuilder(this, Option(name)); }
 inline ArgBuilder App::arg(std::string_view name) { return ArgBuilder(this, Arg(name)); }
 
@@ -914,6 +1076,9 @@ completions::Command snapshot(const App& app) {
 
     cmd.args = app.args_;
     cmd.options = app.options_;
+    cmd.aliases = app.aliases_;
+    cmd.level = app.level_;
+    cmd.annotations = app.annotations_;
 
     // Special cases in `App::parse_impl`:
     //
@@ -930,7 +1095,17 @@ completions::Command snapshot(const App& app) {
             cmd.subcommands.emplace_back(snapshot(*c.sub));
             continue;
         }
+        if (c.help) {
+            completions::Command help;
+            help.name = "help";
+            help.description = std::string(c.description);
+            help.args.push_back(detail::Arg("command").repeatable());
+            help.generated = true;
+            cmd.subcommands.push_back(std::move(help));
+            continue;
+        }
         completions::Command printer;
+        printer.generated = true;
         printer.name = app.completion_->command;
         printer.description = "The completion script for a shell";
         printer.args.push_back(detail::Arg("shell").values({"bash", "zsh", "fish", "powershell"}));

@@ -61,6 +61,25 @@ export struct Command {
     std::vector<detail::Arg> args;
     std::vector<detail::Option> options;
     std::vector<Command> subcommands;
+    /// The other names the parse takes for it (0.3.0, `App::alias`).
+    std::vector<std::string> aliases;
+    /// How far into its parent's help it is listed (0.3.0, `App::level`).
+    Level level = Level::common;
+    /// The program's facts about it (0.3.0, `App::annotate`), in declaration order.
+    std::vector<std::pair<std::string, std::string>> annotations;
+    /// A command the library adds itself (the completion printer, `help`):
+    /// declared by no one, so no program's checks apply to it (0.3.0).
+    bool generated = false;
+
+    /// The value of an annotation, or empty.
+    [[nodiscard]] std::string_view annotation(std::string_view key) const {
+        for (const auto& [k, v] : annotations)
+            if (k == key) return v;
+        return {};
+    }
+    [[nodiscard]] bool named(std::string_view word) const {
+        return name == word || std::ranges::find(aliases, word) != aliases.end();
+    }
 
     [[nodiscard]] bool has_positionals() const { return !args.empty(); }
     [[nodiscard]] bool has_subcommands() const { return !subcommands.empty(); }

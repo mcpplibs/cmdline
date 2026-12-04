@@ -257,6 +257,10 @@ struct check_options {
     bool ascii_only = false;
     /// 0: no limit. The build helper enforces its own limit when it renders.
     std::size_t max_lines = 0;
+    /// Annotation keys every visible command (the root and the commands the
+    /// library adds aside) carries (0.3.0, `App::annotate`): a fact the
+    /// program documents for each command cannot be forgotten for one.
+    std::vector<std::string> required_annotations;
 };
 
 namespace detail {
@@ -320,7 +324,21 @@ std::vector<std::string> check(const App& app, const Sheet (&sheets)[N], check_o
     const auto tree = snapshot(app);
     const auto by_key = detail::table(sheets);
     const std::string name(app.name());
+    if (!o.required_annotations.empty()) {
+        const auto annotated = [&](this const auto& self, const completions::Command& command, const std::string& path) -> void {
+            for (const auto& sub : command.subcommands) {
+                if (sub.generated) continue;
+                const auto key = path.empty() ? sub.name : path + " " + sub.name;
+                for (const auto& wanted : o.required_annotations)
+                    if (sub.annotation(wanted).empty())
+                        problems.push_back(std::format("command '{} {}' has no '{}' annotation", name, key, wanted));
+                self(sub, key);
+            }
+        };
+        annotated(tree, "");
+    }
     for (const auto& command : tree.subcommands) {
+        if (command.generated) continue;
         if (std::ranges::find(o.exempt, command.name) != o.exempt.end()) continue;
         if (!by_key.contains(command.name))
             problems.push_back(std::format("command '{} {}' has no sheet (docs/{}-skills/{}-{}/SKILL.md)",
