@@ -15,6 +15,38 @@ export enum class ValueHint : std::uint8_t { none, file, directory };
 /// packages, configured targets). Called only while a completion is asked for.
 export using Candidates = std::function<std::vector<std::string>(std::string_view prefix)>;
 
+/// How far into the help a command or an option is listed (0.3.0): `--help`
+/// lists the common ones, `--help --all` adds `more`, `--help --all --expert`
+/// adds `expert`. A level changes what help lists and nothing else: the parse
+/// and the completion take every level.
+export enum class Level : std::uint8_t { common, more, expert };
+
+/// Where a completion stands (0.3.0): the command the words reached, as typed
+/// after the program (`sub use`), and the words before the one being typed.
+export struct CompletionContext {
+    std::string command;
+    std::vector<std::string> words;
+};
+
+} // namespace mcpplibs::cmdline
+
+namespace mcpplibs::cmdline::completions {
+
+/// A candidate of a completion: the value and what it is.
+export struct Candidate {
+    std::string value;
+    std::string description;
+};
+
+} // namespace mcpplibs::cmdline::completions
+
+namespace mcpplibs::cmdline {
+
+/// The candidates for a value with what each is, given the text typed of it so
+/// far and where the completion stands (0.3.0).
+export using DescribedCandidates =
+    std::function<std::vector<completions::Candidate>(std::string_view prefix, const CompletionContext&)>;
+
 } // namespace mcpplibs::cmdline
 
 namespace mcpplibs::cmdline::detail {
@@ -26,6 +58,7 @@ struct ValueFacts {
     std::vector<std::string> values_;
     ValueHint hint_ = ValueHint::none;
     Candidates complete_;
+    DescribedCandidates described_;
 
     [[nodiscard]] bool admits(std::string_view value) const {
         return values_.empty() || std::ranges::find(values_, value) != values_.end();
@@ -43,6 +76,7 @@ export struct Arg : ValueFacts {
     bool required_ = false;
     std::string default_val;
     bool repeatable_ = false;
+    bool trailing_ = false;
 
     Arg(std::string_view name) : name(name) {}
 
@@ -76,6 +110,19 @@ export struct Arg : ValueFacts {
         complete_ = std::move(candidates);
         return *this;
     }
+    /// Candidates with what each is, told where the completion stands (0.3.0).
+    [[nodiscard]] Arg& complete(DescribedCandidates candidates) {
+        described_ = std::move(candidates);
+        return *this;
+    }
+    /// The word that fills this argument ends the options (0.3.0): every word
+    /// after it is a positional, as after `--` -- `-h`, `--help` and `-v`
+    /// included. What a command that runs another program with its own words
+    /// declares (`tool script <file> [args...]`, `tool exec <name> <command>...`).
+    [[nodiscard]] Arg& trailing(bool trailing = true) {
+        trailing_ = trailing;
+        return *this;
+    }
 };
 
 export struct Option : ValueFacts {
@@ -85,6 +132,8 @@ export struct Option : ValueFacts {
     bool takes_value_ = false;
     bool multiple_ = false;
     bool global_ = false;
+    Level level_ = Level::common;
+    std::vector<std::pair<std::string, std::string>> annotations_;
     std::string value_name_;
     // A value's check, declared with value_type<T>(): a value it refuses is a parse error.
     bool (*value_check_)(std::string_view) = nullptr;
@@ -109,6 +158,24 @@ export struct Option : ValueFacts {
     [[nodiscard]] Option& complete(Candidates candidates) {
         complete_ = std::move(candidates);
         takes_value_ = true;
+        return *this;
+    }
+    /// Candidates with what each is, told where the completion stands (0.3.0).
+    /// The option takes a value.
+    [[nodiscard]] Option& complete(DescribedCandidates candidates) {
+        described_ = std::move(candidates);
+        takes_value_ = true;
+        return *this;
+    }
+    /// How far into the help it is listed (0.3.0); the parse takes it at any level.
+    [[nodiscard]] Option& level(Level level) {
+        level_ = level;
+        return *this;
+    }
+    /// A fact of the program's about this option (0.3.0): carried into the
+    /// snapshot, not interpreted, not printed by help.
+    [[nodiscard]] Option& annotate(std::string_view key, std::string_view value) {
+        annotations_.emplace_back(key, value);
         return *this;
     }
 

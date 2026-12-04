@@ -28,11 +28,6 @@ namespace mcpplibs::cmdline::completions {
 
 export enum class Directive : std::uint8_t { none = 0, files = 1, directories = 2 };
 
-export struct Candidate {
-    std::string value;
-    std::string description;
-};
-
 export struct Answer {
     std::vector<Candidate> candidates;
     Directive directive = Directive::none;
@@ -75,13 +70,17 @@ void offer(Answer& a, std::string_view value, std::string_view prefix, std::stri
     if (value.starts_with(prefix)) a.candidates.push_back({std::string(value), escape(description)});
 }
 
-// The value's candidates: its closed set, the program's, and what it names.
+// The value's candidates: its closed set, the program's (with what each is,
+// told where the completion stands, 0.3.0), and what it names.
 void offer_value(Answer& a, const mcpplibs::cmdline::detail::ValueFacts& facts, std::string_view prefix,
-                 std::string_view keep = {}) {
+                 const CompletionContext& context, std::string_view keep = {}) {
     for (const auto& v : facts.values_) offer(a, std::string(keep) + v, std::string(keep) + std::string(prefix));
     if (facts.complete_)
         for (const auto& v : facts.complete_(prefix)) offer(a, std::string(keep) + v, std::string(keep) + std::string(prefix));
-    if (facts.values_.empty() && !facts.complete_)
+    if (facts.described_)
+        for (const auto& c : facts.described_(prefix, context))
+            offer(a, std::string(keep) + c.value, std::string(keep) + std::string(prefix), c.description);
+    if (facts.values_.empty() && !facts.complete_ && !facts.described_)
         a.directive = facts.hint_ == ValueHint::directory ? Directive::directories
                     : facts.hint_ == ValueHint::file      ? Directive::files
                                                           : Directive::none;
@@ -89,7 +88,7 @@ void offer_value(Answer& a, const mcpplibs::cmdline::detail::ValueFacts& facts, 
 
 const Command* find_sub(const Command& cmd, std::string_view name) {
     for (const auto& sub : cmd.subcommands)
-        if (sub.name == name) return &sub;
+        if (sub.named(name)) return &sub;
     return nullptr;
 }
 
@@ -121,6 +120,14 @@ export [[nodiscard]] Answer complete(const Command& root, std::span<const std::s
     bool only_positionals = false;
     const mcpplibs::cmdline::detail::Option* pending = nullptr;   // an option waiting for its value
     const std::string current = words.empty() ? std::string{} : words.back();
+    CompletionContext context;
+    if (!words.empty()) context.words.assign(words.begin(), words.end() - 1);
+    // The argument a positional at `index` fills, if any.
+    const auto argument_at = [](const Command& c, std::size_t index) -> const mcpplibs::cmdline::detail::Arg* {
+        if (index < c.args.size()) return &c.args[index];
+        if (!c.args.empty() && c.args.back().repeatable_) return &c.args.back();
+        return nullptr;
+    };
     for (std::size_t i = 0; i + 1 < words.size(); ++i) {
         const std::string_view w = words[i];
         if (pending) { pending = nullptr; continue; }
@@ -136,22 +143,28 @@ export [[nodiscard]] Answer complete(const Command& root, std::span<const std::s
             }
             case Classified::subcommand: {
                 cmd = detail::find_sub(*cmd, w);
+                context.command += (context.command.empty() ? "" : " ") + cmd->name;
                 positional = 0;
                 for (const auto& o : cmd->options)
                     if (o.global_) globals.push_back(&o);
                 break;
             }
-            case Classified::positional: ++positional; break;
+            case Classified::positional: {
+                // The word that fills a trailing argument ends the options.
+                if (const auto* a = argument_at(*cmd, positional); a && a->trailing_) only_positionals = true;
+                ++positional;
+                break;
+            }
         }
     }
     if (pending) {
-        detail::offer_value(answer, *pending, current);
+        detail::offer_value(answer, *pending, current, context);
         return answer;
     }
     if (!only_positionals && current.starts_with("--") && current.find('=') != std::string::npos) {
         const auto c = classify(current, false);
         if (const auto* o = detail::find_option(*cmd, globals, c.key, false); o && o->takes_value_)
-            detail::offer_value(answer, *o, c.inline_value.value_or(""), std::format("--{}=", c.key));
+            detail::offer_value(answer, *o, c.inline_value.value_or(""), context, std::format("--{}=", c.key));
         return answer;
     }
     if (!only_positionals && current.starts_with('-')) {
@@ -159,22 +172,26 @@ export [[nodiscard]] Answer complete(const Command& root, std::span<const std::s
             if (!o.long_name.empty()) detail::offer(answer, "--" + o.long_name, current, o.help_);
             else if (o.short_) detail::offer(answer, std::string{'-', o.short_}, current, o.help_);
         };
-        for (const auto& o : cmd->options) list(o);
-        for (const auto* o : globals)
-            if (std::ranges::none_of(cmd->options, [&](const auto& own) {
-                    return &own == o || (!own.long_name.empty() && own.long_name == o->long_name);
-                }))
-                list(*o);
+        // Common first, expert last (0.3.0): every level completes.
+        for (const auto level : {Level::common, Level::more, Level::expert}) {
+            for (const auto& o : cmd->options)
+                if (o.level_ == level) list(o);
+            for (const auto* o : globals)
+                if (o->level_ == level && std::ranges::none_of(cmd->options, [&](const auto& own) {
+                        return &own == o || (!own.long_name.empty() && own.long_name == o->long_name);
+                    }))
+                    list(*o);
+        }
         return answer;
     }
     if (!only_positionals)
-        for (const auto& sub : cmd->subcommands) detail::offer(answer, sub.name, current, sub.description);
-    const mcpplibs::cmdline::detail::Arg* arg = nullptr;
-    if (positional < cmd->args.size()) arg = &cmd->args[positional];
-    else if (!cmd->args.empty() && cmd->args.back().repeatable_) arg = &cmd->args.back();
+        for (const auto level : {Level::common, Level::more, Level::expert})
+            for (const auto& sub : cmd->subcommands)
+                if (sub.level == level) detail::offer(answer, sub.name, current, sub.description);
+    const auto* arg = argument_at(*cmd, positional);
     if (arg) {
         const auto before = answer.candidates.size();
-        detail::offer_value(answer, *arg, current);
+        detail::offer_value(answer, *arg, current, context);
         // Subcommands offered beside a value that names a file: the shell lists both.
         if (answer.candidates.size() > before) answer.directive = Directive::none;
     }

@@ -36,6 +36,9 @@ export struct ParseError {
     std::string code;
     std::string command;
     std::vector<std::string> suggestions;
+    /// What to type instead, when the program said (0.3.0, `App::synonyms`):
+    /// a whole invocation (`tool remove`). Empty otherwise.
+    std::string hint;
 
     bool is_error() const { return kind == error; }
 

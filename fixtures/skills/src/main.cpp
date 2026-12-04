@@ -7,8 +7,9 @@ int main() {
     using namespace mcpplibs::cmdline;
     App app("skills-fixture");
     App self("self");
-    (void)self.subcommand("world").description("the nested world skill");
-    (void)app.subcommand("hello").description("say hello");
+    (void)self.annotate("effect", "read");
+    (void)self.subcommand("world").description("the nested world skill").annotate("effect", "read");
+    (void)app.subcommand("hello").description("say hello").annotate("effect", "read");
     (void)app.subcommand(std::move(self));
     // The table was rendered by build.mcpp; the runtime reads no file.
     agent_skills::install_default(app, fixture::skills::sheets,
@@ -18,7 +19,8 @@ int main() {
     if (app.run(Argv{"skills-fixture", "--agent-skill-doc"}) != 0) return 3;
 
     // The sheets agree with the tree; a sheet that does not is reported.
-    if (const auto problems = agent_skills::check(app, fixture::skills::sheets, {.ascii_only = true});
+    if (const auto problems = agent_skills::check(app, fixture::skills::sheets,
+                                                  {.ascii_only = true, .required_annotations = {"effect"}});
         !problems.empty()) {
         for (const auto& line : problems) std::println(std::cerr, "{}", line);
         return 4;
@@ -32,6 +34,14 @@ int main() {
     if (problems.size() != 4) {
         for (const auto& line : problems) std::println(std::cerr, "{}", line);
         return 5;
+    }
+    // A command without the fact every command states is reported (0.3.0).
+    (void)app.subcommand(App("bare").description("no facts"));
+    const auto unannotated = agent_skills::check(app, fixture::skills::sheets,
+                                                 {.exempt = {"bare"}, .required_annotations = {"effect"}});
+    if (unannotated.size() != 1 || unannotated.front().find("'skills-fixture bare' has no 'effect' annotation") == std::string::npos) {
+        for (const auto& line : unannotated) std::println(std::cerr, "{}", line);
+        return 6;
     }
     return 0;
 }
