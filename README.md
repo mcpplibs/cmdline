@@ -28,6 +28,15 @@ an action returns the process status.
   module (`<app>.skills`) whose `sheet[]` table is in the binary. No header is generated; the
   developer only imports the module. A runtime filesystem fallback exists (`install_runtime`) but
   is not recommended for a release.
+- **Aliases, levels, annotations (0.3.0)** — `alias("ls")`; `level(Level::more | expert)` lists a
+  command or option only under `--help --all` (`--expert`); `annotate(key, value)` carries a program's
+  facts into the snapshot, and `agent_skills::check` can require them on every command.
+- **Trailing arguments, synonyms, `help` (0.3.0)** — `Arg::trailing()` ends the options at the word that
+  fills it; `synonyms({{"uninstall", "remove"}})` turns another tool's verb into a hint, never a run;
+  `help_options({.help_command = true})` makes `tool help <command>` the command's help.
+- **A completion protocol** — `docs/completion-protocol.md`: what an adapter sends and the program
+  answers, stable under its entry name, so a package manager can write an adapter without running the
+  program.
 - **Build helper** — `mcpp/cmdline/` is a separate build package
   (`mcpplibs.mplugin.cmdline`), re-exported by this one, so a consumer's `build.mcpp` imports it
   with no second dependency. It writes a module and adds it with `mcpp::source`; no include path,

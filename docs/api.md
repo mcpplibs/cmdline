@@ -14,7 +14,9 @@
 | `Shell` | 目标 shell 枚举：`bash` / `fish` / `zsh` / `powershell` |
 | `Command` | 命令树快照，补全引擎读取它 |
 | `CompletionOptions` | 补全的开启方式：可见命令名、隐藏入口、它在 help 里的分组 |
-| `HelpOrder` · `HelpOptions` | help 列出子命令的次序与标题（`App::help_options`，见“帮助的列表”） |
+| `HelpOrder` · `HelpOptions` | help 列出子命令的次序与标题（`App::help_options`，见“帮助的列表”）；`help_command` 开启 `help <命令>`（0.3.0） |
+| `Level` | 命令与选项在 help 中的层级：`common` / `more` / `expert`（0.3.0，见“层级、别名、注记与同义词”） |
+| `CompletionContext` · `DescribedCandidates` | 带说明的候选与补全所处的位置（0.3.0） |
 
 解析返回 `ParseResult`，即 `std::expected<ParsedArgs, ParseError>`。`-h`/`--help`、`--version` 时，`ParseError::kind` 分别为 `help` / `version`（补全见“Shell 补全”，为 `completion`），不携带 `message`，通过 `is_error()` 可区分真实错误。
 
@@ -72,7 +74,32 @@
 
 **Option**：`.short_name(c)` `.long_opt(s)` `.help(s)` `.takes_value(bool)` `.value_name(s)` `.multiple(bool)` `.global(bool)` `.values({...})` `.value_hint(h)` `.complete(fn)`
 
-**App**（子命令）：`.hidden(bool)` `.group(s)`；根命令：`.completion(options)`（见“Shell 补全”） `.help_options(HelpOptions)` `.help_epilogue(s)`
+**App**（子命令）：`.hidden(bool)` `.group(s)` `.alias(s)` `.level(Level)` `.annotate(k, v)`；任一命令：`.synonyms({{词, 写法}...})`；根命令：`.completion(options)`（见“Shell 补全”） `.help_options(HelpOptions)` `.help_epilogue(s)`
+
+**Arg** 另有 `.trailing()`，**Option** 另有 `.level(Level)` `.annotate(k, v)`；两者的 `.complete(...)` 也接受 `DescribedCandidates`（0.3.0）。
+
+---
+
+## 层级、别名、注记与同义词（自 0.3.0）
+
+- **别名。** `App("list").alias("ls")`：解析接受 `ls`，结果里的命令名是 `list`（`subcommand_name()`、`command_path()`）；
+  help 写成 `list, ls`；补全只给 `list`，但跟随已输入的别名；未知命令的相近名字也比较别名。同一级里一个别名与
+  另一个命令的名字或别名相同，加入时抛出 `std::invalid_argument`。
+- **层级。** `.level(Level::more)`、`.level(Level::expert)`（命令或选项）：`--help` 只列 `common`，末尾说明还有多少
+  没列以及怎样看；`--help --all` 加上 `more`，`--help --all --expert` 列全部。解析与补全不受层级影响（补全时
+  `expert` 排在后面）。没有用到层级时，help 与 0.2.0 逐字节相同。
+- **注记。** `.annotate("effect", "read")`：进入快照（`Command::annotations`、`Command::annotation(key)`），库不解释、
+  help 不打印。`agent_skills::check(..., {.required_annotations = {"effect"}})` 报出缺少某个键的可见命令。
+- **尾部参数。** `Arg("file").trailing()`：落到这个参数的那个词结束选项，其后的词（含 `--help`）都是位置参数；
+  在它之前，选项照常属于这个命令。`tool script x.lua --help` 把 `--help` 交给脚本。
+- **同义词。** `.synonyms({{"uninstall", "remove"}})`：这些词不是命令，不被解析成命令；遇到时是 `unknown-command`，
+  `ParseError::hint` 是该用的写法（`tool remove`），`suggestions` 的第一项是它；`run` 打印
+  `tool: to do that: tool remove`。没有任何东西按猜测执行。
+- **`help` 命令。** `help_options({.help_command = true})`：`tool help a b` 与 `tool a b --help` 相同，`--all`、`--expert`
+  照样跟随；`help` 列在子命令里，也在快照中（`Command::generated` 为真：库自己加的命令）。
+- **带说明的候选。** `.complete([](std::string_view prefix, const CompletionContext& c) { ... })` 返回
+  `std::vector<completions::Candidate>`（值与说明）；`c.command` 是已到达的命令（`use`），`c.words` 是光标前的词。
+  补全协议见 [`completion-protocol.md`](completion-protocol.md)。
 
 ---
 
@@ -93,6 +120,7 @@
 | `code` | 稳定的代码（自 0.2.0）：`unknown-command`、`unknown-option`、`missing-value`、`invalid-value`、`missing-argument`、`invalid-argument`、`empty-command-line`；help、版本与补全时为空 |
 | `command` | 词所到达的命令，按输入写出（`app sub`）；它的 `--help` 适用于这个错误（自 0.2.0） |
 | `suggestions` | 与未知的名字最相近的已声明名字，最近者在前，至多三个；取自 help 所列的同一份列表，选项带短横线（自 0.2.0） |
+| `hint` | 程序给出的该用的写法（`App::synonyms`），整条命令（`tool remove`）；没有时为空（自 0.3.0） |
 | `.is_error()` | `kind == error` 时返回 `true` |
 
 ### 用法错误（自 0.2.0）
