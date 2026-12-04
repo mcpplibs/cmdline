@@ -105,6 +105,13 @@ export void install(mcpplibs::cmdline::App& app) {
 The fallback for development, never the default: `install_runtime(app, {.root = "docs/myapp-skills", ...})`
 reads the same layout from disk at install time.
 
+A test keeps the sheets and the binary in agreement (0.2.0): `agent_skills::check(app, myapp::skills::sheets,
+{.ascii_only = true})` returns one line per disagreement — a visible top-level command without a sheet, a sheet
+that names no command, an example in a fenced block that does not parse by the tree.
+
+Usage errors carry a stable `code`, the `command` the words reached and the closest declared names
+(`suggestions`); `run` prints the reason, the closest name and that command's `--help` (0.2.0).
+
 ## Documentation
 
 - [`docs/api.md`](docs/api.md) — the API, option by option.

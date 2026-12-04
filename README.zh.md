@@ -15,7 +15,7 @@
 - **help 就是列表** — `.group()` 标题、`.help_options({.order, .ungrouped, .groups_as_sections})`、`.help_epilogue()`；help、补全候选和“缺子命令”的报错一致。
 - **Shell 补全** — `app.completion()`；程序用自己的命令树回答 `__complete`，bash/zsh/fish/PowerShell 适配脚本不含命令表。
 - **动作前应答的 flag** — `answer_flag(name, help, fn)`；`parse` → `answer_flags(parsed)` → action。`--help` 仍优先。
-- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`。默认构建期：`mcpplibs.mplugin.cmdline` 把 `docs/<app>-skills` 渲染成 C++ module（`<app>.skills`），`sheet[]` 表在二进制里；不生成头文件，开发者只 import module。运行时读取（`install_runtime`）保留，但不推荐用于发布。
+- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`。默认构建期：`mcpplibs.mplugin.cmdline` 把 `docs/<app>-skills` 渲染成 C++ module（`<app>.skills`），`sheet[]` 表在二进制里；不生成头文件，开发者只 import module。运行时读取（`install_runtime`）保留，但不推荐用于发布。`agent_skills::check(app, sheets)` 在测试中核对说明与命令树：每个可见的顶层命令都有说明，每份说明都对应一个命令，代码块中的每个例子都能按命令树解析（自 0.2.0）。
 - **构建 helper** — `mcpp/cmdline/` 是独立构建包（`mcpplibs.mplugin.cmdline`），由 runtime 包 re-export；消费者的 `build.mcpp` 直接 import，不需要第二条依赖。它写 module 并用 `mcpp::source` 加入构建，不碰 include 路径。
 - **C++ Modules** — 库与可选模块都是 module，没有头文件。
 

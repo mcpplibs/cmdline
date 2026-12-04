@@ -9,7 +9,7 @@
 | `Option` | 选项（短/长、带值、多值、全局） |
 | `ParsedArgs` | 解析结果 |
 | `OptionValue` | 单个选项取值（flag 计数 + values） |
-| `ParseError` | 解析错误（kind + message） |
+| `ParseError` | 解析错误（kind + message；自 0.2.0 另有 code、command、suggestions） |
 | `Argv` | `std::vector<std::string>` 的别名，用于 `parse_from` |
 | `Shell` | 目标 shell 枚举：`bash` / `fish` / `zsh` / `powershell` |
 | `Command` | 命令树快照，补全引擎读取它 |
@@ -30,6 +30,7 @@
 | `.subcommand(App)` `.subcommand("name")` | 添加子命令 |
 | `.action(fn)` | 根/子命令执行函数：`int(const ParsedArgs&)`（返回值即退出码）或 `void(const ParsedArgs&)`（退出码 0） |
 | `.parse(argc, argv)` `.parse_from(Argv)` `.parse_from(string_view)` | 解析，返回 `ParseResult` |
+| `.parse_silent(Argv)` `.parse_silent(string_view)` | 与 `parse_from` 相同的解析，不写出任何内容：help、版本与补全以各自的 `kind` 返回而不打印（自 0.2.0） |
 | `.run(parsed)` | 执行解析结果所命中的命令的 action，返回其退出码（规则见“分发规则”） |
 | `.run(argc, argv)` `.run(Argv)` | parse + dispatch，返回退出码（推荐主入口）：help/version 为 0，解析错误写入标准错误并返回 2 |
 | `.print_help(program_name)` | 打印帮助（子命令的列表见“帮助的列表”） |
@@ -89,14 +90,35 @@
 |------|------|
 | `kind` | 枚举：`help` / `version` / `completion` / `error` |
 | `message` | 错误文本（仅 `kind == error` 时有内容） |
+| `code` | 稳定的代码（自 0.2.0）：`unknown-command`、`unknown-option`、`missing-value`、`invalid-value`、`missing-argument`、`invalid-argument`、`empty-command-line`；help、版本与补全时为空 |
+| `command` | 词所到达的命令，按输入写出（`app sub`）；它的 `--help` 适用于这个错误（自 0.2.0） |
+| `suggestions` | 与未知的名字最相近的已声明名字，最近者在前，至多三个；取自 help 所列的同一份列表，选项带短横线（自 0.2.0） |
 | `.is_error()` | `kind == error` 时返回 `true` |
+
+### 用法错误（自 0.2.0）
+
+- **未知的命令。** 一个有子命令而不声明任何位置参数的命令，收到一个既不是子命令也不是选项的词时，解析返回
+  `unknown-command`。0.1.0 及以前，这个词成为一个没有动作读取的位置参数。声明了位置参数的命令不变。隐藏的命令
+  照常解析，但不出现在 `suggestions` 中。
+- **相近的名字。** 未知的命令取该级 help 所列的命令；未知的长选项取该命令的选项与根的全局选项，再加 `--help`。
+  判据是编辑距离不超过词长的三分之一（至少为 1；相邻两个字符的互换算一次编辑），或以该词开头。同一函数以
+  `similar_names(word, candidates, limit = 3)` 导出，供程序用于自己的名字（例如错误代码）。
+- **`run` 的输出。** 解析错误写到标准错误，退出码 2，依次为原因、最相近的名字（有时）与所到达的那一级命令的
+  help：
+
+```
+tool: unknown option: --jbos
+tool: the most similar option is '--jobs'
+tool: see 'tool build --help'
+```
 
 ```cpp
 auto result = app.parse(argc, argv);
 if (!result) {
     if (!result.error().is_error()) return 0; // help / version，已打印
-    std::println("Error: {}", result.error().message);
-    return 1;
+    std::println(std::cerr, "error: {} ({})", result.error().message, result.error().code);
+    for (const auto& name : result.error().suggestions) std::println(std::cerr, "  similar: {}", name);
+    return 2;
 }
 ```
 

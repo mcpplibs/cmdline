@@ -69,6 +69,66 @@ export using detail::ParsedArgs;
 /// readers, and the first that answers wins.
 export using FlagAnswer = std::function<std::optional<int>(std::string_view, const ParsedArgs&)>;
 
+namespace detail {
+
+// True while `App::parse_silent` runs: the parse answers help, the version and
+// a completion by their kinds and writes nothing.
+inline thread_local bool silent_parse = false;
+
+struct SilentParse {
+    bool previous = silent_parse;
+    SilentParse() { silent_parse = true; }
+    ~SilentParse() { silent_parse = previous; }
+    SilentParse(const SilentParse&) = delete;
+    SilentParse& operator=(const SilentParse&) = delete;
+};
+
+inline char folded(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+// Optimal string alignment distance, ASCII case folded: a swap of two
+// neighbours is one edit, which is what a typed `--jbos` is.
+inline std::size_t edit_distance(std::string_view a, std::string_view b) {
+    std::vector<std::vector<std::size_t>> d(a.size() + 1, std::vector<std::size_t>(b.size() + 1));
+    for (std::size_t i = 0; i <= a.size(); ++i) d[i][0] = i;
+    for (std::size_t j = 0; j <= b.size(); ++j) d[0][j] = j;
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        for (std::size_t j = 1; j <= b.size(); ++j) {
+            const std::size_t cost = folded(a[i - 1]) == folded(b[j - 1]) ? 0 : 1;
+            d[i][j] = std::min({d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost});
+            if (i > 1 && j > 1 && folded(a[i - 1]) == folded(b[j - 2]) && folded(a[i - 2]) == folded(b[j - 1]))
+                d[i][j] = std::min(d[i][j], d[i - 2][j - 2] + 1);
+        }
+    }
+    return d[a.size()][b.size()];
+}
+
+} // namespace detail
+
+/// The names of `candidates` closest to `word`, closest first and at most
+/// `limit`: those within an edit distance of a third of the word's length (at
+/// least one), and those that begin with it. Equal distances keep the order of
+/// `candidates`, so a help's order passed in is the order handed out.
+export [[nodiscard]] inline std::vector<std::string> similar_names(
+    std::string_view word, std::span<const std::string_view> candidates, std::size_t limit = 3) {
+    std::vector<std::pair<std::size_t, std::string_view>> scored;
+    const std::size_t reach = std::max<std::size_t>(1, word.size() / 3);
+    for (const auto candidate : candidates) {
+        if (candidate.empty() || candidate == word) continue;
+        const std::size_t distance = detail::edit_distance(word, candidate);
+        const bool prefix = word.size() >= 2 && candidate.starts_with(word);
+        if (distance <= reach || prefix) scored.emplace_back(prefix ? 0 : distance, candidate);
+    }
+    std::ranges::stable_sort(scored, {}, &std::pair<std::size_t, std::string_view>::first);
+    std::vector<std::string> out;
+    for (const auto& [_, name] : scored) {
+        if (out.size() == limit) break;
+        if (std::ranges::find(out, name) == out.end()) out.emplace_back(name);
+    }
+    return out;
+}
+
 export class App {
     template <typename> friend class AppItemBuilder;
     friend class SubcommandBuilder;
@@ -217,7 +277,8 @@ public:
         return parse_tokens(tokens);
     }
     [[nodiscard]] ParseResult parse_from(std::span<const std::string> args) const {
-        if (args.empty()) return std::unexpected(ParseError{.message = "no program name"});
+        if (args.empty())
+            return std::unexpected(ParseError{.message = "no program name", .code = "empty-command-line", .command = name_});
         std::vector<std::string_view> tokens;
         tokens.reserve(args.size() - 1);
         for (std::size_t i = 1; i < args.size(); ++i) tokens.emplace_back(args[i]);
@@ -225,8 +286,21 @@ public:
     }
     [[nodiscard]] ParseResult parse_from(std::string_view command_line) const {
         std::vector<std::string> tokens = split_command_line(command_line);
-        if (tokens.empty()) return std::unexpected(ParseError{.message = "empty command line"});
+        if (tokens.empty())
+            return std::unexpected(ParseError{.message = "empty command line", .code = "empty-command-line", .command = name_});
         return parse_from(std::span<const std::string>(tokens));
+    }
+    /// Parses as `parse_from` does and writes nothing: help, the version and a
+    /// completion come back as their kinds, unprinted. What checks the
+    /// examples a program documents against its tree parses with it
+    /// (`agent_skills::check`).
+    [[nodiscard]] ParseResult parse_silent(std::span<const std::string> args) const {
+        detail::SilentParse quiet;
+        return parse_from(args);
+    }
+    [[nodiscard]] ParseResult parse_silent(std::string_view command_line) const {
+        detail::SilentParse quiet;
+        return parse_from(command_line);
     }
 
     /// Runs the action for a parse of this command and returns its status.
@@ -338,16 +412,20 @@ private:
         if (completion_ && !tokens.empty()) {
             if (tokens[0] == completion_->entry) {
                 std::vector<std::string> words(tokens.begin() + 1, tokens.end());
-                std::print("{}", completions::render(completions::complete(snapshot(*this), words)));
+                if (!detail::silent_parse)
+                    std::print("{}", completions::render(completions::complete(snapshot(*this), words)));
                 return std::unexpected(ParseError::make_completion());
             }
             if (!completion_->command.empty() && tokens[0] == completion_->command
                 && (tokens.size() < 2 || tokens[1] != "--help")) {
                 const auto shell = tokens.size() > 1 ? shell_from_string(tokens[1]) : std::nullopt;
                 if (!shell)
-                    return std::unexpected(ParseError{.message = std::format(
-                        "{} names a shell: bash, zsh, fish, powershell", completion_->command)});
-                std::print("{}", completions::adapter(*shell, name_, completion_->entry));
+                    return std::unexpected(ParseError{
+                        .message = std::format("{} names a shell: bash, zsh, fish, powershell", completion_->command),
+                        .code = "invalid-argument",
+                        .command = std::format("{} {}", name_, completion_->command)});
+                if (!detail::silent_parse)
+                    std::print("{}", completions::adapter(*shell, name_, completion_->entry));
                 return std::unexpected(ParseError::make_completion());
             }
         }
@@ -361,9 +439,19 @@ private:
 
     int finish_run(const ParseResult& result) const {
         if (!result) {
-            if (!result.error().is_error()) return 0;
-            std::println(std::cerr, "{}: {}", name_, result.error().message);
-            std::println(std::cerr, "{}: see '{} --help'", name_, name_);
+            const ParseError& error = result.error();
+            if (!error.is_error()) return 0;
+            std::println(std::cerr, "{}: {}", name_, error.message);
+            if (!error.suggestions.empty()) {
+                const std::string_view what = error.code == "unknown-option" ? "option" : "command";
+                std::string names;
+                for (const auto& s : error.suggestions) names += (names.empty() ? "'" : ", '") + s + "'";
+                if (error.suggestions.size() == 1)
+                    std::println(std::cerr, "{}: the most similar {} is {}", name_, what, names);
+                else
+                    std::println(std::cerr, "{}: the most similar {}s are {}", name_, what, names);
+            }
+            std::println(std::cerr, "{}: see '{} --help'", name_, error.command.empty() ? std::string_view(name_) : std::string_view(error.command));
             return 2;
         }
         if (auto status = answer_flags(*result)) return *status;
@@ -455,6 +543,25 @@ private:
         std::vector<std::string> positionals;
         bool only_positionals = false;
 
+        auto fail = [program_name](std::string_view code, std::string message,
+                                   std::vector<std::string> suggestions = {}) -> ParseResult {
+            return std::unexpected(ParseError{.message = std::move(message), .code = std::string(code),
+                                              .command = std::string(program_name),
+                                              .suggestions = std::move(suggestions)});
+        };
+        // An unknown option's neighbours: this command's long options, then the
+        // root's global ones, in the order its help lists them.
+        auto similar_options = [&](std::string_view key) {
+            std::vector<std::string> spelled;
+            for (const auto& opt : options_)
+                if (!opt.long_name.empty()) spelled.push_back("--" + opt.long_name);
+            for (const auto& opt : root_global_options)
+                if (!opt.long_name.empty()) spelled.push_back("--" + opt.long_name);
+            spelled.emplace_back("--help");
+            std::vector<std::string_view> views(spelled.begin(), spelled.end());
+            return similar_names(std::string("--") + std::string(key), views);
+        };
+
         auto apply_option = [&](const Option& opt, const std::string& key_str, std::string val, bool is_flag) {
             if (global_keys.contains(key_str)) {
                 if (is_flag) global_opts[key_str].count++;
@@ -485,11 +592,11 @@ private:
                 continue;
             }
             if (token == "-h" || token == "--help") {
-                print_help(program_name);
+                if (!detail::silent_parse) print_help(program_name);
                 return std::unexpected(ParseError::make_help());
             }
             if (token == "--version" && !version_.empty()) {
-                std::println("{}", version_);
+                if (!detail::silent_parse) std::println("{}", version_);
                 return std::unexpected(ParseError::make_version());
             }
             if (!subcommands_.empty() && !token.starts_with('-')) {
@@ -501,8 +608,17 @@ private:
                         result.subcommand_matches = std::make_unique<ParsedArgs>(std::move(*sub_result));
                         result.positionals = std::move(positionals);
                         for (auto& [k, v] : global_opts) result.opts[k] = std::move(v);
-                        return finish_parse(std::move(result));
+                        return finish_parse(program_name, std::move(result));
                     }
+                }
+                // A command that has subcommands and declares no argument has
+                // nothing else a word can be (0.2.0; before, the word became a
+                // positional no action read).
+                if (args_.empty()) {
+                    std::vector<std::string_view> names;
+                    for (const auto& c : listed(*this, true)) names.push_back(c.name);
+                    return fail("unknown-command", std::format("unknown command '{}'", token),
+                                similar_names(token, names));
                 }
             }
             if (token.starts_with("--") && token.size() > 2) {
@@ -512,7 +628,7 @@ private:
                 std::string_view value_part = eq_pos != std::string_view::npos ? rest.substr(eq_pos + 1) : std::string_view{};
                 auto opt = find_option(key, '\0');
                 if (!opt) opt = find_global_option(key, '\0');
-                if (!opt) return std::unexpected(ParseError{.message = std::format("unknown option: --{}", key)});
+                if (!opt) return fail("unknown-option", std::format("unknown option: --{}", key), similar_options(key));
                 const Option& found = opt->get();
                 std::string key_str = option_key(found);
                 if (found.takes_value_) {
@@ -522,11 +638,11 @@ private:
                     else if (i + 1 < tokens.size())
                         val = std::string(tokens[++i]);
                     else
-                        return std::unexpected(ParseError{.message = std::format("option --{} requires a value", key)});
+                        return fail("missing-value", std::format("option --{} requires a value", key));
                     if (found.value_check_ && !found.value_check_(val))
-                        return std::unexpected(ParseError{.message = std::format("option --{} takes {}, not `{}`", key, found.value_kind_, val)});
+                        return fail("invalid-value", std::format("option --{} takes {}, not `{}`", key, found.value_kind_, val));
                     if (!found.admits(val))
-                        return std::unexpected(ParseError{.message = std::format("option --{} takes one of {}, not `{}`", key, found.values_text(), val)});
+                        return fail("invalid-value", std::format("option --{} takes one of {}, not `{}`", key, found.values_text(), val));
                     apply_option(found, key_str, std::move(val), false);
                 } else {
                     apply_option(found, key_str, "", true);
@@ -537,16 +653,16 @@ private:
                 char short_char = token[1];
                 auto opt = find_option("", short_char);
                 if (!opt) opt = find_global_option("", short_char);
-                if (!opt) return std::unexpected(ParseError{.message = std::format("unknown option: -{}", short_char)});
+                if (!opt) return fail("unknown-option", std::format("unknown option: -{}", short_char));
                 const Option& found = opt->get();
                 std::string key_str = option_key(found);
                 if (found.takes_value_) {
-                    if (i + 1 >= tokens.size()) return std::unexpected(ParseError{.message = std::format("option -{} requires a value", short_char)});
+                    if (i + 1 >= tokens.size()) return fail("missing-value", std::format("option -{} requires a value", short_char));
                     std::string val(tokens[++i]);
                     if (found.value_check_ && !found.value_check_(val))
-                        return std::unexpected(ParseError{.message = std::format("option -{} takes {}, not `{}`", short_char, found.value_kind_, val)});
+                        return fail("invalid-value", std::format("option -{} takes {}, not `{}`", short_char, found.value_kind_, val));
                     if (!found.admits(val))
-                        return std::unexpected(ParseError{.message = std::format("option -{} takes one of {}, not `{}`", short_char, found.values_text(), val)});
+                        return fail("invalid-value", std::format("option -{} takes one of {}, not `{}`", short_char, found.values_text(), val));
                     apply_option(found, key_str, std::move(val), false);
                 } else {
                     apply_option(found, key_str, "", true);
@@ -558,21 +674,25 @@ private:
 
         result.positionals = std::move(positionals);
         for (auto& [k, v] : global_opts) result.opts[k] = std::move(v);
-        return finish_parse(std::move(result));
+        return finish_parse(program_name, std::move(result));
     }
 
-    ParseResult finish_parse(ParsedArgs parsed) const {
+    ParseResult finish_parse(std::string_view program_name, ParsedArgs parsed) const {
+        auto fail = [program_name](std::string_view code, std::string message) -> ParseResult {
+            return std::unexpected(ParseError{.message = std::move(message), .code = std::string(code),
+                                              .command = std::string(program_name)});
+        };
         for (std::size_t idx = 0; idx < parsed.positionals.size(); ++idx) {
             const Arg* argument = idx < args_.size() ? &args_[idx]
                                 : (!args_.empty() && args_.back().repeatable_ ? &args_.back() : nullptr);
             if (argument && !argument->admits(parsed.positionals[idx]))
-                return std::unexpected(ParseError{.message = std::format(
-                    "argument '{}' takes one of {}, not `{}`", argument->name, argument->values_text(), parsed.positionals[idx])});
+                return fail("invalid-argument", std::format(
+                    "argument '{}' takes one of {}, not `{}`", argument->name, argument->values_text(), parsed.positionals[idx]));
         }
         for (std::size_t idx = 0; idx < args_.size(); ++idx) {
             const auto& argument = args_[idx];
             if (idx < parsed.positionals.size()) continue;
-            if (argument.required_) return std::unexpected(ParseError{.message = std::format("required argument '{}' missing", argument.name)});
+            if (argument.required_) return fail("missing-argument", std::format("required argument '{}' missing", argument.name));
             if (!argument.default_val.empty()) parsed.positionals.push_back(argument.default_val);
         }
         parsed.positional_names_.reserve(args_.size());
