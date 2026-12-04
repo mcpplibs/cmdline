@@ -16,6 +16,12 @@
 - **Shell 补全** — `app.completion()`；程序用自己的命令树回答 `__complete`，bash/zsh/fish/PowerShell 适配脚本不含命令表。
 - **动作前应答的 flag** — `answer_flag(name, help, fn)`；`parse` → `answer_flags(parsed)` → action。`--help` 仍优先。
 - **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`。默认构建期：`mcpplibs.mplugin.cmdline` 把 `docs/<app>-skills` 渲染成 C++ module（`<app>.skills`），`sheet[]` 表在二进制里；不生成头文件，开发者只 import module。运行时读取（`install_runtime`）保留，但不推荐用于发布。`agent_skills::check(app, sheets)` 在测试中核对说明与命令树：每个可见的顶层命令都有说明，每份说明都对应一个命令，代码块中的每个例子都能按命令树解析（自 0.2.0）。
+- **别名、层级、注记（0.3.0）** — `alias("ls")`；`level(Level::more | expert)` 让命令或选项只在 `--help --all`
+  （`--expert`）中列出；`annotate(key, value)` 把程序自己的事实带进快照，`agent_skills::check` 可以要求每个命令都有。
+- **尾部参数、同义词、`help`（0.3.0）** — `Arg::trailing()` 让填入它的那个词结束选项；`synonyms({{"uninstall", "remove"}})`
+  把别的工具的动词变成提示，而不是执行；`help_options({.help_command = true})` 让 `tool help <命令>` 成为该命令的帮助。
+- **补全协议** — `docs/completion-protocol.md`：适配器发送什么、程序回答什么，在入口名下保持稳定；包管理器可以不运行程序
+  就为它写出适配器。
 - **构建 helper** — `mcpp/cmdline/` 是独立构建包（`mcpplibs.mplugin.cmdline`），由 runtime 包 re-export；消费者的 `build.mcpp` 直接 import，不需要第二条依赖。它写 module 并用 `mcpp::source` 加入构建，不碰 include 路径。
 - **C++ Modules** — 库与可选模块都是 module，没有头文件。
 
