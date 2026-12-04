@@ -132,6 +132,9 @@ export struct Option : ValueFacts {
     bool takes_value_ = false;
     bool multiple_ = false;
     bool global_ = false;
+    // Answered after the parse and before the action (`App::answer_flag`):
+    // set, it stands in for the command's arguments, as `--help` does.
+    bool answered_ = false;
     Level level_ = Level::common;
     std::vector<std::pair<std::string, std::string>> annotations_;
     std::string value_name_;

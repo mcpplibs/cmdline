@@ -59,6 +59,10 @@
    入口名，旧入口不变。这样，别的程序（例如包管理器）可以只凭"这个程序用 cmdline 的协议"就为它写出适配器，
    不需要运行它；适配器在补全时才问程序，所以它不随程序的版本变化。
 
+9. **应答的选项不需要命令的参数。** `answer_flag` 注册的选项被设置时，它像 `--help` 一样代替命令的参数：
+   `tool remove --agent-skill-doc` 给出 `remove` 的说明，而不是"required argument 'package' missing"。
+   （实现 xlings 时发现：0.2.0 先报缺参数，`--agent-skill-doc` 在任何有必填参数的命令上都答不出来；mcpp 的 `add` 同样如此。）
+
 ## 3. 不放进 cmdline 的
 
 - **诊断代码的查询命令（`explain`）。** 诊断代码是应用的语义，cmdline 只拥有自己的用法错误代码，0.2.0 已经让它们带上

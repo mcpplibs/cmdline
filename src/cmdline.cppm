@@ -293,6 +293,7 @@ public:
         Option opt(name);
         opt.help_ = help;
         opt.global_ = true;
+        opt.answered_ = true;
         options_.push_back(std::move(opt));
         answerers_.push_back({std::string(name), std::move(answer)});
         return *this;
@@ -715,7 +716,7 @@ private:
                         result.subcommand_matches = std::make_unique<ParsedArgs>(std::move(*sub_result));
                         result.positionals = std::move(positionals);
                         for (auto& [k, v] : global_opts) result.opts[k] = std::move(v);
-                        return finish_parse(program_name, std::move(result));
+                        return finish_parse(program_name, std::move(result), root_global_options);
                     }
                 }
                 // A command that has subcommands and declares no argument has
@@ -799,14 +800,21 @@ private:
 
         result.positionals = std::move(positionals);
         for (auto& [k, v] : global_opts) result.opts[k] = std::move(v);
-        return finish_parse(program_name, std::move(result));
+        return finish_parse(program_name, std::move(result), root_global_options);
     }
 
-    ParseResult finish_parse(std::string_view program_name, ParsedArgs parsed) const {
+    ParseResult finish_parse(std::string_view program_name, ParsedArgs parsed,
+                             const std::vector<Option>& root_global_options = {}) const {
         auto fail = [program_name](std::string_view code, std::string message) -> ParseResult {
             return std::unexpected(ParseError{.message = std::move(message), .code = std::string(code),
                                               .command = std::string(program_name)});
         };
+        // A flag answered before the action (`answer_flag`) stands in for the
+        // arguments, as `--help` does (0.3.0): `tool remove --agent-skill-doc`
+        // is the sheet of `remove`, not "required argument 'package' missing".
+        const bool answering = std::ranges::any_of(root_global_options, [&](const Option& o) {
+            return o.answered_ && parsed.is_flag_set(option_key(o));
+        });
         for (std::size_t idx = 0; idx < parsed.positionals.size(); ++idx) {
             const Arg* argument = idx < args_.size() ? &args_[idx]
                                 : (!args_.empty() && args_.back().repeatable_ ? &args_.back() : nullptr);
@@ -817,7 +825,8 @@ private:
         for (std::size_t idx = 0; idx < args_.size(); ++idx) {
             const auto& argument = args_[idx];
             if (idx < parsed.positionals.size()) continue;
-            if (argument.required_) return fail("missing-argument", std::format("required argument '{}' missing", argument.name));
+            if (argument.required_ && !answering)
+                return fail("missing-argument", std::format("required argument '{}' missing", argument.name));
             if (!argument.default_val.empty()) parsed.positionals.push_back(argument.default_val);
         }
         parsed.positional_names_.reserve(args_.size());

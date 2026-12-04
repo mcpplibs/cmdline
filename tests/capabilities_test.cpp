@@ -184,3 +184,22 @@ TEST(CompletionProtocol, TheDocumentsExamplesAreWhatTheLibraryAnswers) {
     }
     EXPECT_NE(doc.find(completions::adapter(Shell::bash, "tool", "__complete").substr(0, 40)), std::string::npos);
 }
+
+// G9: a flag answered before the action stands in for the command's arguments.
+TEST(AnsweredFlags, NeedNoArgumentsOfTheCommand) {
+    App app("tool");
+    (void)app.subcommand(App("remove").arg(Arg("package").required()));
+    std::string path;
+    (void)app.answer_flag("sheet", "Print the sheet", [&path](std::string_view p, const ParsedArgs&) -> std::optional<int> {
+        path = p;
+        return 0;
+    });
+    auto parsed = app.parse_silent(Argv{"tool", "remove", "--sheet"});
+    ASSERT_TRUE(parsed.has_value()) << parsed.error();
+    EXPECT_EQ(app.answer_flags(*parsed), 0);
+    EXPECT_EQ(path, "remove");
+    // Without it, the argument is still required.
+    auto missing = app.parse_silent(Argv{"tool", "remove"});
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_EQ(missing.error().code, "missing-argument");
+}
