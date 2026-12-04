@@ -729,7 +729,13 @@ private:
                         if (c.sub)
                             for (const auto& a : c.sub->aliases_) names.push_back(a);
                     }
-                    auto suggestions = similar_names(token, names);
+                    // A close alias suggests its command, once (`lst` -> 'list', not 'list', 'ls').
+                    std::vector<std::string> suggestions;
+                    for (auto& near : similar_names(token, names)) {
+                        for (const auto& c : listed(*this, true))
+                            if (c.sub && std::ranges::find(c.sub->aliases_, near) != c.sub->aliases_.end()) near = std::string(c.name);
+                        if (std::ranges::find(suggestions, near) == suggestions.end()) suggestions.push_back(std::move(near));
+                    }
                     for (const auto& [word, instead] : synonyms_) {
                         if (word != token) continue;
                         std::erase(suggestions, instead);

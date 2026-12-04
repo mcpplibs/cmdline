@@ -58,6 +58,10 @@ TEST(Aliases, TheParseTakesAnAliasAndReportsTheName) {
     EXPECT_EQ(values(root), (std::vector<std::string>{"remove"}));
     const auto deeper = completions::complete(snapshot(app), std::vector<std::string>{"rm", "--f"});
     EXPECT_EQ(values(deeper), (std::vector<std::string>{"--force"}));
+    // A word close to a name and to its alias suggests the command once.
+    const auto typo = app.parse_from(Argv{"tool", "lst"});
+    ASSERT_FALSE(typo.has_value());
+    EXPECT_EQ(typo.error().suggestions, (std::vector<std::string>{"list"}));
 }
 
 TEST(Aliases, AnAliasTwoCommandsShareIsRefusedWhenMade) {
