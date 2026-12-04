@@ -120,7 +120,7 @@ export [[nodiscard]] inline std::vector<std::string> similar_names(
         const bool prefix = word.size() >= 2 && candidate.starts_with(word);
         if (distance <= reach || prefix) scored.emplace_back(prefix ? 0 : distance, candidate);
     }
-    std::ranges::stable_sort(scored, {}, &std::pair<std::size_t, std::string_view>::first);
+    std::ranges::stable_sort(scored, [](const auto& l, const auto& r) { return l.first < r.first; });
     std::vector<std::string> out;
     for (const auto& [_, name] : scored) {
         if (out.size() == limit) break;

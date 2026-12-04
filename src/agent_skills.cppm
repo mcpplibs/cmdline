@@ -294,9 +294,13 @@ inline const completions::Command* command_at(const completions::Command& root, 
     while (!key.empty()) {
         const auto dot = key.find('.');
         const auto part = key.substr(0, dot);
-        const auto it = std::ranges::find(at->subcommands, part, &completions::Command::name);
-        if (it == at->subcommands.end()) return nullptr;
-        at = &*it;
+        // A plain loop: clang 23 on Windows crashed generating code for a
+        // ranges::find projected through a member of an imported type here.
+        const completions::Command* next = nullptr;
+        for (const auto& sub : at->subcommands)
+            if (sub.name == part) { next = &sub; break; }
+        if (!next) return nullptr;
+        at = next;
         key = dot == std::string_view::npos ? std::string_view{} : key.substr(dot + 1);
     }
     return at;
