@@ -16,5 +16,22 @@ int main() {
     if (app.run(Argv{"skills-fixture", "hello", "--agent-skill-doc"}) != 0) return 1;
     if (app.run(Argv{"skills-fixture", "self", "world", "--agent-skill-doc"}) != 0) return 2;
     if (app.run(Argv{"skills-fixture", "--agent-skill-doc"}) != 0) return 3;
+
+    // The sheets agree with the tree; a sheet that does not is reported.
+    if (const auto problems = agent_skills::check(app, fixture::skills::sheets, {.ascii_only = true});
+        !problems.empty()) {
+        for (const auto& line : problems) std::println(std::cerr, "{}", line);
+        return 4;
+    }
+    static constexpr unsigned char drifted[] =
+        "---\nname: x\n---\n\n```\nskills-fixture hello --loud\nskills-fixture helo\n```\n";
+    static constexpr unsigned char plain[] = "---\nname: y\n---\n\nNo example.\n";
+    const fixture::skills::sheet wrong[] = {{"hello", drifted, sizeof drifted - 1}, {"gone", plain, sizeof plain - 1}};
+    const auto problems = agent_skills::check(app, wrong);
+    // --loud is unknown, helo is no command, 'gone' names no command, 'self' has no sheet.
+    if (problems.size() != 4) {
+        for (const auto& line : problems) std::println(std::cerr, "{}", line);
+        return 5;
+    }
     return 0;
 }

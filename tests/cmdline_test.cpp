@@ -787,3 +787,111 @@ TEST(Flags, AnUnsetFlagIsNotAnswered) {
     ASSERT_TRUE(parsed);
     EXPECT_FALSE(app.answer_flags(*parsed));
 }
+
+// -----------------------------------------------------------------------------
+// Usage errors carry a code, the command reached and similar names (0.2.0)
+// -----------------------------------------------------------------------------
+static App tree_for_errors() {
+    App app("tool");
+    (void)app.option(Option("verbose").short_name('v').global(true));
+    (void)app.subcommand(App("build").description("compile")
+        .option(Option("jobs").takes_value(true).value_type<int>())
+        .option(Option("target").takes_value(true)));
+    (void)app.subcommand(App("bench").description("measure"));
+    (void)app.subcommand(App("clean").description("remove"));
+    (void)app.subcommand(App("internal").hidden());
+    return app;
+}
+
+TEST(UsageErrors, AnUnknownCommandIsAnErrorWithSimilarNames) {
+    const auto app = tree_for_errors();
+    const auto result = app.parse_from(Argv{"tool", "buidl"});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_TRUE(result.error().is_error());
+    EXPECT_EQ(result.error().code, "unknown-command");
+    EXPECT_EQ(result.error().command, "tool");
+    EXPECT_EQ(result.error().message, "unknown command 'buidl'");
+    ASSERT_FALSE(result.error().suggestions.empty());
+    EXPECT_EQ(result.error().suggestions.front(), "build");
+}
+
+TEST(UsageErrors, AHiddenCommandIsNeverSuggestedButStillParses) {
+    const auto app = tree_for_errors();
+    const auto near = app.parse_from(Argv{"tool", "internl"});
+    ASSERT_FALSE(near.has_value());
+    EXPECT_TRUE(std::ranges::find(near.error().suggestions, "internal") == near.error().suggestions.end());
+    EXPECT_TRUE(app.parse_from(Argv{"tool", "internal"}).has_value());
+}
+
+TEST(UsageErrors, AWordUnderACommandThatDeclaresAnArgumentStaysAPositional) {
+    App app("tool");
+    (void)app.arg(Arg("file"));
+    (void)app.subcommand(App("build"));
+    const auto result = app.parse_from(Argv{"tool", "notes.txt"});
+    ASSERT_TRUE(result.has_value()) << result.error();
+    EXPECT_EQ(result->positional(0), "notes.txt");
+}
+
+TEST(UsageErrors, AnUnknownOptionNamesTheCommandAndItsNeighbours) {
+    const auto app = tree_for_errors();
+    const auto result = app.parse_from(Argv{"tool", "build", "--jbos", "3"});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, "unknown-option");
+    EXPECT_EQ(result.error().command, "tool build");
+    ASSERT_FALSE(result.error().suggestions.empty());
+    EXPECT_EQ(result.error().suggestions.front(), "--jobs");
+    const auto global = app.parse_from(Argv{"tool", "build", "--verbsoe"});
+    ASSERT_FALSE(global.has_value());
+    EXPECT_EQ(global.error().suggestions.front(), "--verbose");
+}
+
+TEST(UsageErrors, ValueErrorsHaveTheirCodes) {
+    const auto app = tree_for_errors();
+    const auto missing = app.parse_from(Argv{"tool", "build", "--target"});
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_EQ(missing.error().code, "missing-value");
+    const auto invalid = app.parse_from(Argv{"tool", "build", "--jobs", "many"});
+    ASSERT_FALSE(invalid.has_value());
+    EXPECT_EQ(invalid.error().code, "invalid-value");
+    EXPECT_EQ(invalid.error().command, "tool build");
+    App required("tool");
+    (void)required.arg(Arg("file").required());
+    const auto absent = required.parse_from(Argv{"tool"});
+    ASSERT_FALSE(absent.has_value());
+    EXPECT_EQ(absent.error().code, "missing-argument");
+}
+
+TEST(UsageErrors, RunPrintsTheReasonTheNeighbourAndTheHelpOfTheCommandReached) {
+    auto app = tree_for_errors();
+    testing::internal::CaptureStderr();
+    EXPECT_EQ(app.run(Argv{"tool", "build", "--jbos", "3"}), 2);
+    const auto err = testing::internal::GetCapturedStderr();
+    EXPECT_NE(err.find("tool: unknown option: --jbos\n"), std::string::npos) << err;
+    EXPECT_NE(err.find("tool: the most similar option is '--jobs'\n"), std::string::npos) << err;
+    EXPECT_NE(err.find("tool: see 'tool build --help'\n"), std::string::npos) << err;
+}
+
+TEST(UsageErrors, SimilarNamesAreOrderedAndBounded) {
+    const std::vector<std::string_view> names{"build", "bench", "clean", "builder"};
+    const auto near = similar_names("buld", names);
+    ASSERT_FALSE(near.empty());
+    EXPECT_EQ(near.front(), "build");
+    EXPECT_TRUE(similar_names("zzzzzz", names).empty());
+    EXPECT_LE(similar_names("b", std::vector<std::string_view>{"a", "c", "d", "e", "f"}).size(), 3u);
+    EXPECT_EQ(similar_names("buil", names).front(), "build");
+}
+
+TEST(UsageErrors, AParseSilentWritesNothing) {
+    App app("tool");
+    (void)app.version("1.0").subcommand(App("build"));
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    const auto help = app.parse_silent(Argv{"tool", "build", "--help"});
+    const auto version = app.parse_silent(std::string_view("tool --version"));
+    EXPECT_TRUE(testing::internal::GetCapturedStdout().empty());
+    EXPECT_TRUE(testing::internal::GetCapturedStderr().empty());
+    ASSERT_FALSE(help.has_value());
+    EXPECT_EQ(help.error().kind, ParseError::help);
+    ASSERT_FALSE(version.has_value());
+    EXPECT_EQ(version.error().kind, ParseError::version);
+}

@@ -26,6 +26,16 @@ export struct ParseError {
     enum Kind : std::uint8_t { help, version, error, completion };
     Kind kind = error;
     std::string message;
+    /// What a program reads instead of the sentence (0.2.0). `code` is stable:
+    /// `unknown-command`, `unknown-option`, `missing-value`, `invalid-value`,
+    /// `missing-argument`, `invalid-argument`, `empty-command-line`; empty for
+    /// help, version and completion. `command` is the command the words
+    /// reached, as typed (`app sub`), whose `--help` applies. `suggestions`
+    /// are the declared names closest to an unknown one, closest first, from
+    /// the list help prints (an option with its dashes).
+    std::string code;
+    std::string command;
+    std::vector<std::string> suggestions;
 
     bool is_error() const { return kind == error; }
 
