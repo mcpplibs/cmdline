@@ -135,6 +135,9 @@ export struct Option : ValueFacts {
     // Answered after the parse and before the action (`App::answer_flag`):
     // set, it stands in for the command's arguments, as `--help` does.
     bool answered_ = false;
+    // The label of the line that points to this answered flag from the help
+    // of every command below the root, in the compact layout (0.4.0).
+    std::string pointer_;
     Level level_ = Level::common;
     std::vector<std::pair<std::string, std::string>> annotations_;
     std::string value_name_;
@@ -229,6 +232,19 @@ export struct Option : ValueFacts {
                                                       : "a whole number";
         if (value_name_.empty()) value_name_ = std::is_floating_point_v<Number> ? "NUMBER" : "N";
         return *this;
+    }
+
+    /// What the compact help writes after the option's name (0.4.0): the value
+    /// name, else the values it takes (`<auto|always|never>`), else `<value>`
+    /// for an option that takes one; empty for a flag.
+    [[nodiscard]] std::string placeholder() const {
+        if (!value_name_.empty()) return "<" + value_name_ + ">";
+        if (!values_.empty()) {
+            std::string out;
+            for (const auto& v : values_) out += (out.empty() ? "<" : "|") + v;
+            return out + ">";
+        }
+        return takes_value_ ? "<value>" : "";
     }
 
     [[nodiscard]] bool matches_short(char short_char) const { return short_ && short_ == short_char; }

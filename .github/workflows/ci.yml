@@ -64,4 +64,7 @@ jobs:
         run: |
           cd fixtures/skills
           mcpp build
-          "$(find target -type f -path '*/bin/skills-fixture*' | head -1)"
+          out="$("$(find target -type f -path '*/bin/skills-fixture*' | head -1)")"
+          printf '%s\n' "$out"
+          # 0.4.0: the root's index states the subject's form.
+          printf '%s\n' "$out" | grep -F '| `skills-fixture hello <name> --agent-skill-doc` | - |'

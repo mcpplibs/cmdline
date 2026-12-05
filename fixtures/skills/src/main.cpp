@@ -9,18 +9,38 @@ int main() {
     App self("self");
     (void)self.annotate("effect", "read");
     (void)self.subcommand("world").description("the nested world skill").annotate("effect", "read");
-    (void)app.subcommand("hello").description("say hello").annotate("effect", "read");
+    // 0.4.0: the help's examples and related commands, checked against the sheet.
+    (void)app.subcommand("hello").description("say hello").annotate("effect", "read")
+        .example("skills-fixture hello").related({"self world"})
+        .arg("name");
     (void)app.subcommand(std::move(self));
+    // A subject: `hello <name> --agent-skill-doc` is the sheet of the one greeted.
+    std::string greeted;
+    const std::vector<agent_skills::subject> subjects = {{
+        .command = "hello",
+        .form = "skills-fixture hello <name> --agent-skill-doc",
+        .what = "the sheet of the one greeted",
+        .answer = [&greeted](const ParsedArgs& p) -> std::optional<int> {
+            if (p.positional(0).empty()) return std::nullopt;
+            greeted = p.positional(0);
+            std::println("# {}", greeted);
+            return 0;
+        },
+    }};
     // The table was rendered by build.mcpp; the runtime reads no file.
     agent_skills::install_default(app, fixture::skills::sheets,
-                                  {.root_commands = {"hello", "self"}, .self_commands = {"world"}});
+                                  {.root_commands = {"hello", "self"}, .self_commands = {"world"},
+                                   .subjects = subjects});
     if (app.run(Argv{"skills-fixture", "hello", "--agent-skill-doc"}) != 0) return 1;
+    if (!greeted.empty()) return 7;
+    if (app.run(Argv{"skills-fixture", "hello", "bob", "--agent-skill-doc"}) != 0 || greeted != "bob") return 8;
     if (app.run(Argv{"skills-fixture", "self", "world", "--agent-skill-doc"}) != 0) return 2;
     if (app.run(Argv{"skills-fixture", "--agent-skill-doc"}) != 0) return 3;
 
     // The sheets agree with the tree; a sheet that does not is reported.
     if (const auto problems = agent_skills::check(app, fixture::skills::sheets,
-                                                  {.ascii_only = true, .required_annotations = {"effect"}});
+                                                  {.ascii_only = true, .required_annotations = {"effect"},
+                                                   .subjects = subjects});
         !problems.empty()) {
         for (const auto& line : problems) std::println(std::cerr, "{}", line);
         return 4;
@@ -29,9 +49,10 @@ int main() {
         "---\nname: x\n---\n\n```\nskills-fixture hello --loud\nskills-fixture helo\n```\n";
     static constexpr unsigned char plain[] = "---\nname: y\n---\n\nNo example.\n";
     const fixture::skills::sheet wrong[] = {{"hello", drifted, sizeof drifted - 1}, {"gone", plain, sizeof plain - 1}};
-    const auto problems = agent_skills::check(app, wrong);
-    // --loud is unknown, helo is no command, 'gone' names no command, 'self' has no sheet.
-    if (problems.size() != 4) {
+    const auto problems = agent_skills::check(app, wrong, {.subjects = subjects});
+    // --loud is unknown, helo is no command, 'gone' names no command, 'self' has no sheet;
+    // 0.4.0: hello's example and related command are not in it, nor its subject's form.
+    if (problems.size() != 7) {
         for (const auto& line : problems) std::println(std::cerr, "{}", line);
         return 5;
     }

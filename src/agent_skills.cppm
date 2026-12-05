@@ -18,6 +18,21 @@ import mcpplibs.cmdline;
 
 export namespace mcpplibs::cmdline::agent_skills {
 
+/// A command whose argument names something with a sheet of its own (0.4.0):
+/// `tool info <package> --agent-skill-doc` prints the package's sheet, not the
+/// sheet of `info`. At `command`, with the flag set, `answer` is called with
+/// the parse of that command first; `nullopt` (no subject named) leaves the
+/// answer to the command's sheet. `form` is how the root's index and the
+/// command's sheet write it, `what` what it prints. A subject's answer is a
+/// run of the program: what it reads, and whether it uses the network, is the
+/// program's to state; the sheets themselves still need nothing.
+struct subject {
+    std::string command;
+    std::string form;
+    std::string what;
+    std::function<std::optional<int>(const ParsedArgs&)> answer;
+};
+
 /// The flag and the lookups. The default fields describe the standard layout:
 /// `root` is `docs/<app>-skills` when empty, `app` is the App's name, and the
 /// four command lists make the root/self indexes. `find` returns a skill's
@@ -35,6 +50,11 @@ struct options {
     std::vector<std::string> self_commands; // empty: the self sheet carries its own index
     std::function<std::optional<std::string_view>(std::string_view)> find;
     std::function<std::string(std::string_view)> index;
+    /// Commands whose argument names a subject with its own sheet (0.4.0).
+    std::vector<subject> subjects;
+    /// The label of the line the compact help of every command below the
+    /// root points to the flag with (0.4.0, `App::answer_flag`); empty: none.
+    std::string pointer = "Agents";
 };
 
 namespace detail {
@@ -128,6 +148,22 @@ inline std::map<std::string, std::string, std::less<>> scan(const options& o, st
 
 } // namespace detail
 
+namespace detail {
+
+// The parse of the command the words reached: the root's parse, followed
+// down its subcommands.
+inline const ParsedArgs& reached(const ParsedArgs& parsed) {
+    const ParsedArgs* at = &parsed;
+    while (at->has_subcommand()) {
+        const auto sub = at->subcommand();
+        if (!sub) break;
+        at = &sub->get();
+    }
+    return *at;
+}
+
+} // namespace detail
+
 /// Register the flag on `app`; `find` decides what each path answers. When
 /// `o.root` is set, a path with no skill names where it was looked for.
 inline void install(App& app, options o = {}) {
@@ -135,8 +171,11 @@ inline void install(App& app, options o = {}) {
     auto index = std::move(o.index);
     app.answer_flag(o.flag, o.help,
                     [find = std::move(find), index = std::move(index), name = std::string(app.name()),
-                     where = std::move(o.root)](
-                        std::string_view path, const ParsedArgs&) -> std::optional<int> {
+                     where = std::move(o.root), subjects = std::move(o.subjects)](
+                        std::string_view path, const ParsedArgs& parsed) -> std::optional<int> {
+                        for (const auto& s : subjects)
+                            if (s.answer && s.command == path)
+                                if (auto status = s.answer(detail::reached(parsed))) return status;
                         const std::string_view key = path.empty() ? std::string_view("root") : path;
                         const auto body = find ? find(key) : std::nullopt;
                         if (!body) {
@@ -150,7 +189,7 @@ inline void install(App& app, options o = {}) {
                             if (!extra.empty()) std::print("{}", extra);
                         }
                         return 0;
-                    });
+                    }, o.pointer);
 }
 
 namespace detail {
@@ -172,8 +211,11 @@ inline void answers(options& o, Lookup lookup, std::vector<std::string> keys, st
             if (auto skill = lookup(path)) return body(*skill);
         }
     };
+    std::vector<std::pair<std::string, std::string>> subjects;
+    for (const auto& s : o.subjects) subjects.emplace_back(s.form, s.what);
     o.index = [lookup, keys = std::move(keys), root_commands = std::move(o.root_commands),
-               self_commands = std::move(o.self_commands), name = std::move(name)](std::string_view path) -> std::string {
+               self_commands = std::move(o.self_commands), name = std::move(name),
+               subjects = std::move(subjects)](std::string_view path) -> std::string {
         if (path.empty()) path = "root";
         const bool root = path == "root";
         if (!root && path != "self") return {};
@@ -195,6 +237,9 @@ inline void answers(options& o, Lookup lookup, std::vector<std::string> keys, st
                 for (const auto& key : keys)
                     if (key != "root" && key.find('.') == std::string::npos) append(key);
             }
+            // A subject's sheet is the subject's, at the form its command
+            // states (0.4.0).
+            for (const auto& [form, what] : subjects) text += "| `" + form + "` | - | " + what + " |\n";
         } else {
             for (const auto& command : self_commands) append(command);
         }
@@ -228,7 +273,8 @@ void install_default(App& app, const Sheet (&sheets)[N], options o = {}) {
         if (const auto it = index_of->find(key); it != index_of->end()) return it->second;
         return std::nullopt;
     }, std::move(keys), std::string(app.name()));
-    install(app, options{.flag = o.flag, .help = o.help, .find = std::move(o.find), .index = std::move(o.index)});
+    install(app, options{.flag = o.flag, .help = o.help, .find = std::move(o.find), .index = std::move(o.index),
+                         .subjects = std::move(o.subjects), .pointer = o.pointer});
 }
 
 /// The OPTIONAL runtime fallback: read the standard layout from disk at this
@@ -245,7 +291,8 @@ inline void install_runtime(App& app, options o = {}) {
     }, std::move(keys), app_name);
     const std::string where = o.root.empty() ? "docs/" + app_name + "-skills" : o.root;
     install(app, options{.flag = o.flag, .help = o.help, .root = where,
-                         .find = std::move(o.find), .index = std::move(o.index)});
+                         .find = std::move(o.find), .index = std::move(o.index),
+                         .subjects = std::move(o.subjects), .pointer = o.pointer});
 }
 
 /// What `check` compares; the defaults are the standard layout's.
@@ -261,6 +308,9 @@ struct check_options {
     /// library adds aside) carries (0.3.0, `App::annotate`): a fact the
     /// program documents for each command cannot be forgotten for one.
     std::vector<std::string> required_annotations;
+    /// The subjects the program installs (0.4.0): each command's sheet
+    /// states the form its subject is asked with.
+    std::vector<subject> subjects;
 };
 
 namespace detail {
@@ -308,6 +358,35 @@ inline const completions::Command* command_at(const completions::Command& root, 
         key = dot == std::string_view::npos ? std::string_view{} : key.substr(dot + 1);
     }
     return at;
+}
+
+// The lines of a sheet's section (`## Examples`), up to the next `## `
+// heading; empty when the sheet has no such section.
+inline std::vector<std::string_view> section_of(std::string_view text, std::string_view heading) {
+    std::vector<std::string_view> out;
+    bool inside = false;
+    for (const auto line : lines_of(text)) {
+        if (line.starts_with("## ")) {
+            inside = line == heading;
+            continue;
+        }
+        if (inside) out.push_back(line);
+    }
+    return out;
+}
+
+// The sheet that answers a dotted key: its own, else its nearest ancestor's.
+inline std::optional<std::string_view> sheet_for(const std::map<std::string, std::string_view, std::less<>>& by_key,
+                                                 std::string_view key) {
+    while (true) {
+        if (const auto it = by_key.find(key); it != by_key.end()) return it->second;
+        const auto dot = key.rfind('.');
+        if (dot == std::string_view::npos) {
+            if (const auto root = by_key.find("root"); root != by_key.end() && key.empty()) return root->second;
+            return std::nullopt;
+        }
+        key = key.substr(0, dot);
+    }
 }
 
 } // namespace detail
@@ -371,6 +450,52 @@ std::vector<std::string> check(const App& app, const Sheet (&sheets)[N], check_o
             if (!parsed && parsed.error().is_error())
                 problems.push_back(std::format("sheet '{}', line {}: `{}`: {}", key, n + 1, example, parsed.error().message));
         }
+    }
+    // What a command's help shows, its sheet shows too (0.4.0): each example
+    // in `## Examples`, parsed by the tree; each related command in
+    // `## Related`, as `<app> <command>`.
+    const auto agree = [&](this const auto& self, const completions::Command& command, const std::string& key) -> void {
+        for (const auto& sub : command.subcommands) {
+            if (sub.generated) continue;
+            const auto sub_key = key.empty() ? sub.name : key + "." + sub.name;
+            std::string words = sub_key;
+            std::ranges::replace(words, '.', ' ');
+            const auto sheet = detail::sheet_for(by_key, sub_key);
+            const auto examples = sheet ? detail::section_of(*sheet, "## Examples") : std::vector<std::string_view>{};
+            for (const auto& example : sub.examples) {
+                const bool found = std::ranges::any_of(examples, [&](std::string_view line) {
+                    return detail::example_of(line, name) == example;
+                });
+                if (!found)
+                    problems.push_back(std::format("command '{} {}': the example `{}` is not in its sheet's ## Examples",
+                                                   name, words, example));
+                const auto parsed = app.parse_silent(std::string_view(example));
+                if (!parsed && parsed.error().is_error())
+                    problems.push_back(std::format("command '{} {}': the example `{}`: {}", name, words, example,
+                                                   parsed.error().message));
+            }
+            const auto related = sheet ? detail::section_of(*sheet, "## Related") : std::vector<std::string_view>{};
+            for (const auto& other : sub.related) {
+                const auto quoted = "`" + name + " " + other;
+                const bool found = std::ranges::any_of(related, [&](std::string_view line) {
+                    for (auto at = line.find(quoted); at != std::string_view::npos; at = line.find(quoted, at + 1)) {
+                        const auto next = at + quoted.size();
+                        if (next < line.size() && (line[next] == '`' || line[next] == ' ')) return true;
+                    }
+                    return false;
+                });
+                if (!found)
+                    problems.push_back(std::format("command '{} {}': the related `{} {}` is not in its sheet's ## Related",
+                                                   name, words, name, other));
+            }
+            self(sub, sub_key);
+        }
+    };
+    agree(tree, "");
+    for (const auto& s : o.subjects) {
+        const auto sheet = detail::sheet_for(by_key, s.command);
+        if (!sheet || sheet->find(s.form) == std::string_view::npos)
+            problems.push_back(std::format("sheet '{}' does not state its subject's form `{}`", s.command, s.form));
     }
     return problems;
 }

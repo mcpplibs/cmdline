@@ -70,6 +70,11 @@ export struct Command {
     /// A command the library adds itself (the completion printer, `help`):
     /// declared by no one, so no program's checks apply to it (0.3.0).
     bool generated = false;
+    /// Command lines its help shows (0.4.0, `App::example`).
+    std::vector<std::string> examples;
+    /// The commands its help points to, as words after the program (0.4.0,
+    /// `App::related`).
+    std::vector<std::string> related;
 
     /// The value of an annotation, or empty.
     [[nodiscard]] std::string_view annotation(std::string_view key) const {
