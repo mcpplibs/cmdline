@@ -41,4 +41,4 @@ sources = ["src/agent_skills.cppm"]
 mcpplibs.mplugin.cmdline = { path = "mcpp/cmdline", host-module = true, reexport = true }
 
 [dev-dependencies]
-gtest = "1.15.2"
+compat.gtest = "1.15.2"

@@ -99,6 +99,13 @@ TEST(Compact, ACommandIsItsLineItsUsageOptionsExamplesAndWhereToReadOn) {
     EXPECT_NE(help_of(tree(), {"info", "--help"}).find("Usage: tool info [options] <package>\n"), std::string::npos);
 }
 
+TEST(Compact, TheHelpAtAPathIsWhatTheParsePrints) {
+    const auto app = tree();
+    EXPECT_EQ(app.help_text_at("search"), help_of(app, {"search", "--help"}));
+    EXPECT_EQ(app.help_text_at(""), help_of(app, {"--help"}));
+    EXPECT_FALSE(app.help_text_at("nope").has_value());
+}
+
 TEST(Compact, AllListsTheOtherLevels) {
     const auto help = help_of(tree(), {"--help", "--all"});
     EXPECT_NE(help.find("  stage    Copy one file\n"), std::string::npos) << help;
@@ -176,6 +183,7 @@ TEST(Snapshot, CarriesExamplesAndRelated) {
     for (const auto& c : snap.subcommands)
         if (c.name == "search") search = &c;
     ASSERT_NE(search, nullptr);
+    EXPECT_EQ(search->group, "Packages");
     EXPECT_EQ(search->examples.size(), 2u);
     EXPECT_EQ(search->related, (std::vector<std::string>{"info", "index update"}));
 }

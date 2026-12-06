@@ -55,6 +55,9 @@ struct options {
     /// The label of the line the compact help of every command below the
     /// root points to the flag with (0.4.0, `App::answer_flag`); empty: none.
     std::string pointer = "Agents";
+    /// How far into the root's help the flag is listed (0.4.0): a program
+    /// whose help names the flag elsewhere (an epilogue) lists it under `more`.
+    Level level = Level::common;
 };
 
 namespace detail {
@@ -189,7 +192,7 @@ inline void install(App& app, options o = {}) {
                             if (!extra.empty()) std::print("{}", extra);
                         }
                         return 0;
-                    }, o.pointer);
+                    }, o.pointer, o.level);
 }
 
 namespace detail {
@@ -274,7 +277,7 @@ void install_default(App& app, const Sheet (&sheets)[N], options o = {}) {
         return std::nullopt;
     }, std::move(keys), std::string(app.name()));
     install(app, options{.flag = o.flag, .help = o.help, .find = std::move(o.find), .index = std::move(o.index),
-                         .subjects = std::move(o.subjects), .pointer = o.pointer});
+                         .subjects = std::move(o.subjects), .pointer = o.pointer, .level = o.level});
 }
 
 /// The OPTIONAL runtime fallback: read the standard layout from disk at this
@@ -292,7 +295,7 @@ inline void install_runtime(App& app, options o = {}) {
     const std::string where = o.root.empty() ? "docs/" + app_name + "-skills" : o.root;
     install(app, options{.flag = o.flag, .help = o.help, .root = where,
                          .find = std::move(o.find), .index = std::move(o.index),
-                         .subjects = std::move(o.subjects), .pointer = o.pointer});
+                         .subjects = std::move(o.subjects), .pointer = o.pointer, .level = o.level});
 }
 
 /// What `check` compares; the defaults are the standard layout's.

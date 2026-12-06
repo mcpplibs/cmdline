@@ -70,6 +70,8 @@ export struct Command {
     /// A command the library adds itself (the completion printer, `help`):
     /// declared by no one, so no program's checks apply to it (0.3.0).
     bool generated = false;
+    /// The section its parent's help lists it under (0.4.0, `App::group`).
+    std::string group;
     /// Command lines its help shows (0.4.0, `App::example`).
     std::vector<std::string> examples;
     /// The commands its help points to, as words after the program (0.4.0,

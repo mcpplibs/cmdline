@@ -420,14 +420,16 @@ public:
     /// listed with the options, where `help` says what it prints. The answerer
     /// sees the dotted path; `nullopt` passes the flag on. A `pointer` label
     /// (0.4.0) adds a line to the compact help of every command below the
-    /// root: `<pointer>: <command> --<name>`.
+    /// root: `<pointer>: <command> --<name>`. `level` is how far into the
+    /// root's help the flag is listed (0.4.0).
     [[nodiscard]] App& answer_flag(std::string_view name, std::string_view help, FlagAnswer answer,
-                                   std::string_view pointer = {}) {
+                                   std::string_view pointer = {}, Level level = Level::common) {
         Option opt(name);
         opt.help_ = help;
         opt.global_ = true;
         opt.answered_ = true;
         opt.pointer_ = pointer;
+        opt.level_ = level;
         options_.push_back(std::move(opt));
         answerers_.push_back({std::string(name), std::move(answer)});
         return *this;
@@ -530,6 +532,21 @@ public:
     /// it chooses.
     [[nodiscard]] std::string help_text(std::string_view program_name = "", Level upto = Level::common) const {
         return help_of(program_name, upto, *this);
+    }
+    /// The help of the command at a dotted path below this one (`self.config`),
+    /// as the parse prints it: in this command's layout and style (0.4.0).
+    /// nullopt when no subcommand has that path.
+    [[nodiscard]] std::optional<std::string> help_text_at(std::string_view path, Level upto = Level::common) const {
+        const App* at = this;
+        std::string prog = name_;
+        while (!path.empty()) {
+            const auto dot = path.find('.');
+            at = at->find_subcommand(path.substr(0, dot));
+            if (!at) return std::nullopt;
+            prog += " " + at->name_;
+            path = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
+        }
+        return at->help_of(prog, upto, *this);
     }
 
     [[nodiscard]] std::string completions(Shell shell) const;
@@ -1384,6 +1401,7 @@ completions::Command snapshot(const App& app) {
     cmd.aliases = app.aliases_;
     cmd.level = app.level_;
     cmd.annotations = app.annotations_;
+    cmd.group = app.group_;
     cmd.examples = app.examples_;
     cmd.related = app.related_;
 

@@ -41,6 +41,7 @@
 | `.help_options(HelpOptions)` | help 如何列出子命令：组内按声明或按名字，未分组命令的标题 |
 | `.help_epilogue(s)` | 子命令列表之后原样打印的一段：可照抄的例子、下一步读什么 |
 | `.help_text(program_name, level)` | `print_help` 写出的文本（0.4.0） |
+| `.help_text_at(path, level)` | 点号路径（`self.config`）处的命令的 help，与解析时打印的相同：用本命令的版式与样式；没有该命令时为 `nullopt`（0.4.0） |
 | `.example(line)` `.related({命令...})` | 紧凑版式的 `Examples:` 与 `See also:`；进入快照，`agent_skills::check` 核对（0.4.0） |
 
 ### 帮助的列表（自 0.0.7）
@@ -119,8 +120,9 @@
 - **宽度。** `.width = n`：正文在词的边界折行，续行缩进到正文开始的列；单词从不被拆开；0 不折行。
 - **取值的占位。** 选项写作 `--name <value_name>`；没有 `value_name` 而有 `values({...})` 时为 `<a|b>`，只是
   `takes_value()` 时为 `<value>`（`Option::placeholder()`）。
-- **指向行。** `answer_flag(name, help, fn, "Agents")`：根以下每个命令的紧凑 help 末尾有
-  `Agents:   tool search --sheet` 一行。`agent_skills` 的 `options::pointer` 缺省为 `Agents`。
+- **指向行。** `answer_flag(name, help, fn, "Agents", level)`：根以下每个命令的紧凑 help 末尾有
+  `Agents:   tool search --sheet` 一行；`level` 是它在根的 help 里的层级（根的尾声已经写出它时可设为 `more`）。
+  `agent_skills` 的 `options::pointer` 缺省为 `Agents`，`options::level` 缺省为 `common`。
 - **核对。** `lint(app, {.max_description = 40, .max_option_help = 60, .ascii_only = true})` 遍历每一级的可见命令，返回
   超过上限或含非 ASCII 字节的说明，一行一条；根的说明不在任何列表里，不核对。在测试里调用。
 
