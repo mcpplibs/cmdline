@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstdio>
 
 import std;
 import mcpplibs.cmdline;
@@ -894,4 +895,35 @@ TEST(UsageErrors, AParseSilentWritesNothing) {
     EXPECT_EQ(help.error().kind, ParseError::help);
     ASSERT_FALSE(version.has_value());
     EXPECT_EQ(version.error().kind, ParseError::version);
+}
+
+// write_out (0.4.1): the program's text leaves in one fwrite, and a write the
+// system refuses throws once, with its errno.
+TEST(WriteOut, WritesTheTextAsGiven) {
+    testing::internal::CaptureStdout();
+    write_out("one\ntwo\n");
+    write_out("");
+    EXPECT_EQ(testing::internal::GetCapturedStdout(), "one\ntwo\n");
+}
+
+TEST(WriteOut, ARefusedWriteThrowsOnceWithItsErrno) {
+#if defined(__linux__)
+    std::FILE* full = std::fopen("/dev/full", "w");
+    ASSERT_NE(full, nullptr);
+    // Line-buffered and longer than libstdc++'s 256-byte print buffer: the
+    // shape in which std::print on musl wrote twice and terminated.
+    std::setvbuf(full, nullptr, _IOLBF, 0);
+    std::string text;
+    for (int i = 0; i < 40; ++i) text += "a line of the help text, forty bytes\n";
+    try {
+        write_out(text, full);
+        ADD_FAILURE() << "a write to /dev/full did not throw";
+    } catch (const std::system_error& e) {
+        EXPECT_EQ(e.code(), std::errc::no_space_on_device) << e.what();
+    }
+    std::clearerr(full);
+    std::fclose(full);
+#else
+    GTEST_SKIP() << "/dev/full is Linux's";
+#endif
 }

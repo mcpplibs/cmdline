@@ -186,10 +186,10 @@ inline void install(App& app, options o = {}) {
                             else std::println(std::cerr, "{}: no skill for '{}' (looked under {})", name, key, where);
                             return 2;
                         }
-                        std::print("{}", *body);
+                        write_out(*body);
                         if (index) {
                             const auto extra = index(key);
-                            if (!extra.empty()) std::print("{}", extra);
+                            write_out(extra);
                         }
                         return 0;
                     }, o.pointer, o.level);
