@@ -175,6 +175,16 @@ agent_skills::install_default(app, tool::skills::sheets, {.subjects = {{
 | `to_string(shell)` | `Shell` → `std::string_view` |
 | `shell_supported(shell)` | 该 shell 补全是否已实现（bash / zsh / fish / powershell） |
 
+## 输出（自 0.4.1）
+
+| 函数 | 说明 |
+|------|------|
+| `write_out(text, file = stdout)` | 以一次 `fwrite` 写出 `text`；写入被拒绝时抛出 `std::system_error`（其 `errno`），只抛一次。库的 help、版本、补全与说明经由它写出 |
+
+不用 `std::print` 的原因：libstdc++ 16 在 glibc 以外的 C 库（musl）上把格式化结果放进 256 字节的缓冲，缓冲满时写出，
+写出失败时又在析构中再写一次；第二次失败是栈展开中的第二个异常，读者已经关闭的程序（`tool --help | head -1`）因此以
+`std::terminate` 结束，而不是进入它的处理。
+
 ## ParseError
 
 | 成员 | 说明 |

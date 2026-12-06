@@ -1,3 +1,7 @@
+module;
+#include <cerrno>
+#include <cstdio>
+
 export module mcpplibs.cmdline;
 
 import std;
@@ -8,6 +12,21 @@ export import :options;
 export import :parse;
 
 namespace mcpplibs::cmdline {
+
+/// Writes a program's text in one `fwrite` (0.4.1); a write the system refuses
+/// throws `std::system_error` with its `errno`, once. The help, the version, a
+/// completion and the sheets leave through it.
+///
+/// Not `std::print`: libstdc++ 16 on a C library other than glibc (musl) formats
+/// into a 256-byte buffer, writes the buffer when it fills, and writes it again
+/// from the sink's destructor when that write failed. The second failure is a
+/// second exception during unwinding, and a program whose reader is gone
+/// (`tool --help | head -1`) ends in `std::terminate` instead of in its handler.
+export void write_out(std::string_view text, std::FILE* file = stdout) {
+    if (text.empty()) return;
+    if (std::fwrite(text.data(), 1, text.size(), file) != text.size())
+        throw std::system_error(errno != 0 ? errno : EIO, std::generic_category());
+}
 
 class SubcommandBuilder;
 class SubcommandArgBuilder;
@@ -524,7 +543,7 @@ public:
     /// The help, listing the options and subcommands at `upto` and below; when
     /// some are left out, the last lines say how many and how to see them.
     void print_help(std::string_view program_name, Level upto) const {
-        std::print("{}", help_text(program_name, upto));
+        write_out(help_text(program_name, upto));
     }
 
     /// The text `print_help` writes (0.4.0), in the layout this command's
@@ -561,7 +580,7 @@ private:
             if (tokens[0] == completion_->entry) {
                 std::vector<std::string> words(tokens.begin() + 1, tokens.end());
                 if (!detail::silent_parse)
-                    std::print("{}", completions::render(completions::complete(snapshot(*this), words)));
+                    write_out(completions::render(completions::complete(snapshot(*this), words)));
                 return std::unexpected(ParseError::make_completion());
             }
             if (!completion_->command.empty() && tokens[0] == completion_->command
@@ -573,7 +592,7 @@ private:
                         .code = "invalid-argument",
                         .command = std::format("{} {}", name_, completion_->command)});
                 if (!detail::silent_parse)
-                    std::print("{}", completions::adapter(*shell, name_, completion_->entry));
+                    write_out(completions::adapter(*shell, name_, completion_->entry));
                 return std::unexpected(ParseError::make_completion());
             }
         }
@@ -1018,11 +1037,11 @@ private:
                     expert = expert || rest == "--expert";
                 }
                 if (!detail::silent_parse)
-                    std::print("{}", help_of(program_name, all ? (expert ? Level::expert : Level::more) : Level::common, root));
+                    write_out(help_of(program_name, all ? (expert ? Level::expert : Level::more) : Level::common, root));
                 return std::unexpected(ParseError::make_help());
             }
             if (token == "--version" && !version_.empty()) {
-                if (!detail::silent_parse) std::println("{}", version_);
+                if (!detail::silent_parse) write_out(version_ + "\n");
                 return std::unexpected(ParseError::make_version());
             }
             if (!subcommands_.empty() && !token.starts_with('-')) {

@@ -40,6 +40,10 @@ an action returns the process status.
   `lint(app, {...})` reports a description or an option's help past its limit. `classic` stays the default.
 - **Subjects with sheets of their own (0.4.0)** — `agent_skills::options::subjects`: `tool info <package>
   --agent-skill-doc` answers with the package's sheet; without the package, the sheet of `info`.
+- **One write of the text (0.4.1)** — `write_out(text, file = stdout)` writes in one `fwrite` and
+  throws `std::system_error` once when the write is refused; the help, the version, a completion and the
+  sheets leave through it. libstdc++ 16's `std::print` on musl writes its buffer again after a refused
+  write and ends in `std::terminate` (`tool --help | head -1`).
 - **A completion protocol** — `docs/completion-protocol.md`: what an adapter sends and the program
   answers, stable under its entry name, so a package manager can write an adapter without running the
   program.

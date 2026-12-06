@@ -25,6 +25,9 @@
   `lint(app, {...})` 报出超过上限的说明。缺省仍是 `classic`。
 - **有自己说明的主题（0.4.0）** — `agent_skills::options::subjects`：`tool info <包> --agent-skill-doc` 输出该包的说明；
   不给包时仍是 `info` 的说明。
+- **一次写出文本（0.4.1）** — `write_out(text, file = stdout)` 以一次 `fwrite` 写出，写入被拒绝时抛出一次
+  `std::system_error`；help、版本、补全与说明都经由它写出。libstdc++ 16 的 `std::print` 在 musl 上于写入被拒绝之后再写一次
+  缓冲，以 `std::terminate` 结束（`tool --help | head -1`）。
 - **补全协议** — `docs/completion-protocol.md`：适配器发送什么、程序回答什么，在入口名下保持稳定；包管理器可以不运行程序
   就为它写出适配器。
 - **构建 helper** — `mcpp/cmdline/` 是独立构建包（`mcpplibs.mplugin.cmdline`），由 runtime 包 re-export；消费者的 `build.mcpp` 直接 import，不需要第二条依赖。它写 module 并用 `mcpp::source` 加入构建，不碰 include 路径。
