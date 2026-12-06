@@ -34,6 +34,12 @@ an action returns the process status.
 - **Trailing arguments, synonyms, `help` (0.3.0)** — `Arg::trailing()` ends the options at the word that
   fills it; `synonyms({{"uninstall", "remove"}})` turns another tool's verb into a hint, never a run;
   `help_options({.help_command = true})` makes `tool help <command>` the command's help.
+- **A compact help, styled by the program (0.4.0)** — `help_options({.layout = HelpLayout::compact,
+  .style = fn, .width = n})`: one usage line, the groups as sections, columns as wide as their labels,
+  `example(...)` and `related({...})`; the style adds the program's escapes and the text stays the same.
+  `lint(app, {...})` reports a description or an option's help past its limit. `classic` stays the default.
+- **Subjects with sheets of their own (0.4.0)** — `agent_skills::options::subjects`: `tool info <package>
+  --agent-skill-doc` answers with the package's sheet; without the package, the sheet of `info`.
 - **A completion protocol** — `docs/completion-protocol.md`: what an adapter sends and the program
   answers, stable under its entry name, so a package manager can write an adapter without running the
   program.
@@ -124,5 +130,7 @@ Usage errors carry a stable `code`, the `command` the words reached and the clos
 ## Documentation
 
 - [`docs/api.md`](docs/api.md) — the API, option by option.
+- [`docs/skill.md`](docs/skill.md) — the library for an agent: what `mcpp info mcpplibs.cmdline
+  --agent-skill-doc` prints (`[package] agent_skill_doc`).
 - [`examples/`](examples) — programs to copy.
 - [`LICENSE`](LICENSE) — Apache-2.0.

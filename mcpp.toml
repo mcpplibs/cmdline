@@ -1,11 +1,14 @@
 [package]
 namespace   = "mcpplibs"
 name        = "cmdline"
-version     = "0.3.0"
+version     = "0.4.0"
 description = "A simple command-line parsing library/framework for modern C++"
 license     = "Apache-2.0"
 authors     = ["mcpplibs"]
 repo        = "https://github.com/mcpplibs/cmdline"
+# What `mcpp info mcpplibs.cmdline --agent-skill-doc` prints: the library's
+# usage for an agent, written for it, so printed whole.
+agent_skill_doc = "docs/skill.md"
 
 [targets.cmdline]
 kind = "lib"
@@ -38,4 +41,4 @@ sources = ["src/agent_skills.cppm"]
 mcpplibs.mplugin.cmdline = { path = "mcpp/cmdline", host-module = true, reexport = true }
 
 [dev-dependencies]
-gtest = "1.15.2"
+compat.gtest = "1.15.2"

@@ -16,6 +16,7 @@
 | `CompletionOptions` | 补全的开启方式：可见命令名、隐藏入口、它在 help 里的分组 |
 | `HelpOrder` · `HelpOptions` | help 列出子命令的次序与标题（`App::help_options`，见“帮助的列表”）；`help_command` 开启 `help <命令>`（0.3.0） |
 | `Level` | 命令与选项在 help 中的层级：`common` / `more` / `expert`（0.3.0，见“层级、别名、注记与同义词”） |
+| `HelpLayout` · `HelpRole` · `LintOptions` | help 的版式（`classic` / `compact`）、样式函数所见的角色、`lint` 的上限（0.4.0，见“紧凑版式、样式与核对”） |
 | `CompletionContext` · `DescribedCandidates` | 带说明的候选与补全所处的位置（0.3.0） |
 
 解析返回 `ParseResult`，即 `std::expected<ParsedArgs, ParseError>`。`-h`/`--help`、`--version` 时，`ParseError::kind` 分别为 `help` / `version`（补全见“Shell 补全”，为 `completion`），不携带 `message`，通过 `is_error()` 可区分真实错误。
@@ -39,6 +40,9 @@
 | `.group(s)` | 子命令：父命令的 help 把它列在哪个标题下；不给，就排在各分组之后 |
 | `.help_options(HelpOptions)` | help 如何列出子命令：组内按声明或按名字，未分组命令的标题 |
 | `.help_epilogue(s)` | 子命令列表之后原样打印的一段：可照抄的例子、下一步读什么 |
+| `.help_text(program_name, level)` | `print_help` 写出的文本（0.4.0） |
+| `.help_text_at(path, level)` | 点号路径（`self.config`）处的命令的 help，与解析时打印的相同：用本命令的版式与样式；没有该命令时为 `nullopt`（0.4.0） |
+| `.example(line)` `.related({命令...})` | 紧凑版式的 `Examples:` 与 `See also:`；进入快照，`agent_skills::check` 核对（0.4.0） |
 
 ### 帮助的列表（自 0.0.7）
 
@@ -100,6 +104,66 @@
 - **带说明的候选。** `.complete([](std::string_view prefix, const CompletionContext& c) { ... })` 返回
   `std::vector<completions::Candidate>`（值与说明）；`c.command` 是已到达的命令（`use`），`c.words` 是光标前的词。
   补全协议见 [`completion-protocol.md`](completion-protocol.md)。
+
+---
+
+## 紧凑版式、样式与核对（自 0.4.0）
+
+- **版式。** `help_options({.layout = HelpLayout::compact})`，在根上声明，所有命令的 help 都用它：命令的一句话（根为
+  `名字 版本 - 说明`）、一条用法行（`Usage: tool search [options] [keyword]`；必需的参数 `<名>`，可选的 `[名]`）、
+  按 `group` 分段的命令（段名即程序给的名字，未分组的为 `Commands`）、`Options:`（根上另有 `-h, --help` 一行）、
+  `Examples:`、尾声、`See also:` 与指向行，最后是未列出的数量（`2 more commands, 1 more option: tool --help --all`）。
+  每一列的宽度取它最长的标签。`help` 命令不单列，由 `-h` 一行说明。缺省的 `classic` 与 0.3.0 逐字节相同。
+- **样式。** `.style = [](HelpRole role, std::string_view text) { ... }`：返回加上程序自己的转义的文字。角色为段名、
+  可照抄的字面（命令、选项、例子）、占位（`<name>`、`[options]`）与正文。列宽按文字计算，只加转义的样式不改变版式；
+  终端是否接受转义由程序判断，库不探测。
+- **宽度。** `.width = n`：正文在词的边界折行，续行缩进到正文开始的列；单词从不被拆开；0 不折行。
+- **取值的占位。** 选项写作 `--name <value_name>`；没有 `value_name` 而有 `values({...})` 时为 `<a|b>`，只是
+  `takes_value()` 时为 `<value>`（`Option::placeholder()`）。
+- **指向行。** `answer_flag(name, help, fn, "Agents", level)`：根以下每个命令的紧凑 help 末尾有
+  `Agents:   tool search --sheet` 一行；`level` 是它在根的 help 里的层级（根的尾声已经写出它时可设为 `more`）。
+  `agent_skills` 的 `options::pointer` 缺省为 `Agents`，`options::level` 缺省为 `common`。
+- **核对。** `lint(app, {.max_description = 40, .max_option_help = 60, .ascii_only = true})` 遍历每一级的可见命令，返回
+  超过上限或含非 ASCII 字节的说明，一行一条；根的说明不在任何列表里，不核对。在测试里调用。
+
+```cpp
+(void)app.help_options({.layout = HelpLayout::compact, .style = style, .width = 80});
+(void)app.subcommand(App("search").group("Packages").description("Find packages by keyword")
+    .arg(Arg("keyword"))
+    .option(Option("format").values({"json"}).help("Print the envelope"))
+    .example("tool search json")
+    .related({"info", "add"}));
+// Find packages by keyword
+//
+// Usage: tool search [options] [keyword]
+//
+// Options:
+//       --format <json>   Print the envelope
+//
+// Examples:
+//   tool search json
+//
+// See also: tool info, tool add
+```
+
+### Agent 说明的主题（自 0.4.0）
+
+`agent_skills::options::subjects`：一个命令的参数所指的对象有它自己的说明（`tool info <package> --agent-skill-doc`
+是该包的说明，不是 `info` 的）。到达 `command` 且设置了该选项时，先以该命令的解析结果调用 `answer`；返回 `nullopt`
+（没有给出对象）时由该命令的说明应答。根的索引表为每个主题增加一行（`form`、`what`）。主题的应答是程序的一次运行，
+读什么、是否联网由程序陈述；静态的说明仍不需要任何东西。`check(app, sheets, {.subjects = ...})` 核对每个主题的
+`form` 出现在它的命令的说明里；另核对每条 `example` 在说明的 `## Examples` 中并能被解析，每个 `related` 以
+`` `tool <命令>` `` 出现在 `## Related` 中。
+
+```cpp
+agent_skills::install_default(app, tool::skills::sheets, {.subjects = {{
+    .command = "info", .form = "tool info <package> --agent-skill-doc",
+    .what = "the package's own sheet",
+    .answer = [](const ParsedArgs& p) -> std::optional<int> {
+        if (p.positional(0).empty()) return std::nullopt;
+        return print_package_sheet(p.positional(0));
+    }}}});
+```
 
 ---
 

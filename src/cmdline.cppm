@@ -38,6 +38,17 @@ export struct CompletionOptions {
 /// as declared, or by name inside a group and among the commands without one.
 export enum class HelpOrder { declared, alphabetical };
 
+/// How a help is laid out (0.4.0). `classic` is the layout of 0.3.0, byte for
+/// byte. `compact` is one usage line, the groups as sections named as the
+/// program names them, the label columns as wide as their longest label, the
+/// examples, the related commands and the lines that point to answered flags.
+export enum class HelpLayout { classic, compact };
+
+/// What a piece of a compact help is (0.4.0), for `HelpOptions::style`: a
+/// section's name, words to type as written (a command, an option, an
+/// example), a placeholder (`<name>`, `[options]`), or prose.
+export enum class HelpRole { heading, literal, placeholder, text };
+
 /// How a command's help lists its subcommands. A subcommand's `group` is the
 /// heading it is listed under; the groups come in the order of the first
 /// command that names each, the commands without a group after them, under
@@ -58,6 +69,29 @@ export struct HelpOptions {
     /// the root's help (0.3.0); `help` is listed with the subcommands. Read on
     /// the root only.
     bool help_command = false;
+    /// The layout of every command's help (0.4.0). Read on the root only.
+    HelpLayout layout = HelpLayout::classic;
+    /// The text of a piece of a compact help with its style (0.4.0): what a
+    /// program that knows its terminal returns with escapes, and what any
+    /// other returns unchanged. Empty: unchanged. The layout is computed on
+    /// the text, so a style that adds only escapes leaves the columns as they
+    /// were. Read on the root only.
+    std::function<std::string(HelpRole, std::string_view)> style;
+    /// The column a compact help's prose is broken before, at a word
+    /// boundary, with the following lines indented to where the prose began
+    /// (0.4.0); 0 breaks nothing. Read on the root only.
+    std::size_t width = 0;
+};
+
+/// The limits `lint` holds a tree to (0.4.0); 0 holds none.
+export struct LintOptions {
+    /// Characters of a command's line in its parent's help.
+    std::size_t max_description = 0;
+    /// Characters of an option's help.
+    std::size_t max_option_help = 0;
+    /// A byte outside printable ASCII in a description, an option's help or
+    /// an example is reported.
+    bool ascii_only = false;
 };
 export using detail::Arg;
 export using detail::Option;
@@ -109,6 +143,84 @@ inline std::size_t edit_distance(std::string_view a, std::string_view b) {
     return d[a.size()][b.size()];
 }
 
+// A piece of a compact help's line and what it is.
+struct Piece {
+    HelpRole role;
+    std::string text;
+};
+using Pieces = std::vector<Piece>;
+
+inline std::size_t width_of(const Pieces& pieces) {
+    std::size_t n = 0;
+    for (const auto& p : pieces) n += p.text.size();
+    return n;
+}
+
+// The text of a compact help as it is written: the columns are counted on the
+// pieces' text, and the style is applied to each piece as it is appended.
+struct HelpText {
+    const HelpOptions& options;
+    std::string out;
+
+    [[nodiscard]] std::string styled(HelpRole role, std::string_view text) const {
+        if (text.empty() || !options.style) return std::string(text);
+        return options.style(role, text);
+    }
+    void put(const Pieces& pieces) {
+        for (const auto& p : pieces) out += styled(p.role, p.text);
+    }
+    void line(const Pieces& pieces) {
+        put(pieces);
+        out += '\n';
+    }
+    // A blank line before a section, never at the start.
+    void section() {
+        if (!out.empty()) out += '\n';
+    }
+    // Two spaces, the label, then the prose from `column` on.
+    void row(const Pieces& label, std::size_t column, std::string_view text) {
+        out += "  ";
+        put(label);
+        if (text.empty()) {
+            out += '\n';
+            return;
+        }
+        out.append(column - 2 - width_of(label), ' ');
+        prose(text, column);
+    }
+    // Prose that began at `column`: broken at word boundaries before the
+    // width, its following lines indented to `column`. A word longer than the
+    // room is a line of its own, never split.
+    void prose(std::string_view text, std::size_t column) {
+        const std::size_t room = options.width == 0 ? 0
+                               : std::max<std::size_t>(options.width > column ? options.width - column : 0, 20);
+        if (room == 0 || text.size() <= room) {
+            out += styled(HelpRole::text, text);
+            out += '\n';
+            return;
+        }
+        std::string current;
+        bool first = true;
+        const auto flush = [&] {
+            if (!first) out.append(column, ' ');
+            out += styled(HelpRole::text, current);
+            out += '\n';
+            first = false;
+            current.clear();
+        };
+        for (std::size_t i = 0; i < text.size();) {
+            const auto space = text.find(' ', i);
+            const auto word = text.substr(i, space == std::string_view::npos ? std::string_view::npos : space - i);
+            i = space == std::string_view::npos ? text.size() : space + 1;
+            if (word.empty()) continue;
+            if (!current.empty() && current.size() + 1 + word.size() > room) flush();
+            if (!current.empty()) current += ' ';
+            current += word;
+        }
+        if (!current.empty()) flush();
+    }
+};
+
 } // namespace detail
 
 /// The names of `candidates` closest to `word`, closest first and at most
@@ -148,7 +260,8 @@ public:
         args_(other.args_), options_(other.options_), subcommands_(other.subcommands_), action_(other.action_),
         hidden_(other.hidden_), completion_(other.completion_), group_(other.group_), help_options_(other.help_options_),
         epilogue_(other.epilogue_), answerers_(other.answerers_), aliases_(other.aliases_), level_(other.level_),
-        annotations_(other.annotations_), synonyms_(other.synonyms_) {}
+        annotations_(other.annotations_), synonyms_(other.synonyms_), examples_(other.examples_),
+        related_(other.related_) {}
     App& operator=(const App& other) {
         if (this == &other) return *this;
         name_ = other.name_;
@@ -169,6 +282,8 @@ public:
         level_ = other.level_;
         annotations_ = other.annotations_;
         synonyms_ = other.synonyms_;
+        examples_ = other.examples_;
+        related_ = other.related_;
         return *this;
     }
 
@@ -240,6 +355,21 @@ public:
         epilogue_ = text;
         return *this;
     }
+    /// A command line to copy (0.4.0): the compact help lists it under
+    /// `Examples:`, the snapshot carries it, and `agent_skills::check` finds it
+    /// in the command's sheet and parses it by the tree. The program's name
+    /// first: `tool search json`.
+    [[nodiscard]] App& example(std::string_view line) {
+        examples_.emplace_back(line);
+        return *this;
+    }
+    /// The commands to read next (0.4.0), as the words after the program
+    /// (`info`, `index update`): the compact help's `See also:` line, and what
+    /// `agent_skills::check` finds in the command's `## Related` section.
+    [[nodiscard]] App& related(std::vector<std::string> commands) {
+        for (auto& c : commands) related_.push_back(std::move(c));
+        return *this;
+    }
 
     [[nodiscard]] App& version(std::string_view version) {
         version_ = version;
@@ -288,12 +418,18 @@ public:
     /// a schema, an agent skill: things an action must not need an account or
     /// a network for). The flag is global — it parses at any depth — and
     /// listed with the options, where `help` says what it prints. The answerer
-    /// sees the dotted path; `nullopt` passes the flag on.
-    [[nodiscard]] App& answer_flag(std::string_view name, std::string_view help, FlagAnswer answer) {
+    /// sees the dotted path; `nullopt` passes the flag on. A `pointer` label
+    /// (0.4.0) adds a line to the compact help of every command below the
+    /// root: `<pointer>: <command> --<name>`. `level` is how far into the
+    /// root's help the flag is listed (0.4.0).
+    [[nodiscard]] App& answer_flag(std::string_view name, std::string_view help, FlagAnswer answer,
+                                   std::string_view pointer = {}, Level level = Level::common) {
         Option opt(name);
         opt.help_ = help;
         opt.global_ = true;
         opt.answered_ = true;
+        opt.pointer_ = pointer;
+        opt.level_ = level;
         options_.push_back(std::move(opt));
         answerers_.push_back({std::string(name), std::move(answer)});
         return *this;
@@ -388,74 +524,29 @@ public:
     /// The help, listing the options and subcommands at `upto` and below; when
     /// some are left out, the last lines say how many and how to see them.
     void print_help(std::string_view program_name, Level upto) const {
-        std::string prog = program_name.empty() ? std::string(name_) : std::string(program_name);
-        std::size_t more = 0, expert = 0;
-        const auto shown = [&](Level level) {
-            if (level <= upto) return true;
-            ++(level == Level::more ? more : expert);
-            return false;
-        };
-        if (!version_.empty()) std::println("{} {}", prog, version_);
-        if (!description_.empty()) std::println("\n{}\n", description_);
-        std::println("USAGE:");
-        std::println("    {} [OPTIONS]", prog);
-        for (const auto& argument : args_)
-            std::println("    {} <{}>", prog, argument.name);
-        if (!options_.empty()) {
-            std::println("\nOPTIONS:");
-            for (const auto& opt : options_) {
-                if (!shown(opt.level_)) continue;
-                std::string opt_str;
-                if (opt.short_) opt_str += std::format("-{}, ", opt.short_);
-                if (!opt.long_name.empty()) opt_str += "--" + opt.long_name;
-                if (!opt.value_name_.empty()) opt_str += " <" + opt.value_name_ + ">";
-                // Manual padding: GCC 15 C++23 modules crash with {:20} width specifiers
-                while (opt_str.size() < 20) opt_str += ' ';
-                std::println("    {} {}", opt_str, opt.help_);
-            }
+        std::print("{}", help_text(program_name, upto));
+    }
+
+    /// The text `print_help` writes (0.4.0), in the layout this command's
+    /// `HelpOptions` state: what a test compares and a program writes where
+    /// it chooses.
+    [[nodiscard]] std::string help_text(std::string_view program_name = "", Level upto = Level::common) const {
+        return help_of(program_name, upto, *this);
+    }
+    /// The help of the command at a dotted path below this one (`self.config`),
+    /// as the parse prints it: in this command's layout and style (0.4.0).
+    /// nullopt when no subcommand has that path.
+    [[nodiscard]] std::optional<std::string> help_text_at(std::string_view path, Level upto = Level::common) const {
+        const App* at = this;
+        std::string prog = name_;
+        while (!path.empty()) {
+            const auto dot = path.find('.');
+            at = at->find_subcommand(path.substr(0, dot));
+            if (!at) return std::nullopt;
+            prog += " " + at->name_;
+            path = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
         }
-        const bool listsCompletion = completion_ && !completion_->command.empty()
-                                     && (program_name.empty() || program_name == name_);
-        auto commands = listed(*this, listsCompletion);
-        std::erase_if(commands, [&](const Listed& c) { return c.sub && !shown(c.sub->level_); });
-        if (!commands.empty()) {
-            const bool any_group = std::ranges::any_of(commands, [](const Listed& c) { return !c.group.empty(); });
-            if (!help_options_.groups_as_sections || !any_group) {
-                std::println("\nSUBCOMMANDS:");
-                std::string_view heading;
-                for (const auto& c : commands) {
-                    const std::string_view under = c.group.empty() ? std::string_view(help_options_.ungrouped) : c.group;
-                    if (under != heading) {
-                        if (!under.empty()) std::println("  {}:", under);
-                        heading = under;
-                    }
-                    std::string padded = c.label();
-                    while (padded.size() < 12) padded += ' ';
-                    std::println("    {} {}", padded, c.description);
-                }
-            } else {
-                // One top-level section per group: the heading the command's
-                // `group` names, nothing between it and the command's level.
-                std::string_view heading;
-                for (const auto& c : commands) {
-                    const std::string_view under = c.group.empty()
-                        ? (help_options_.ungrouped.empty() ? std::string_view("SUBCOMMANDS") : std::string_view(help_options_.ungrouped))
-                        : c.group;
-                    if (under != heading) {
-                        std::println("\n{}:", under);
-                        heading = under;
-                    }
-                    std::string padded = c.label();
-                    while (padded.size() < 12) padded += ' ';
-                    std::println("    {} {}", padded, c.description);
-                }
-            }
-        }
-        if (!epilogue_.empty()) std::print("\n{}{}", epilogue_, epilogue_.ends_with('\n') ? "" : "\n");
-        // What was left out, and the words that list it. Nothing when every
-        // option and command is listed: a tree with no levels prints as 0.2.0.
-        if (more) std::println("\n{} more not listed: '{} --help --all'", more, prog);
-        if (expert) std::println("{}{} for experts not listed: '{} --help --all --expert'", more ? "" : "\n", expert, prog);
+        return at->help_of(prog, upto, *this);
     }
 
     [[nodiscard]] std::string completions(Shell shell) const;
@@ -502,7 +593,7 @@ private:
         std::vector<Option> root_globals;
         for (const auto& opt : options_)
             if (opt.global_) { global_keys.insert(option_key(opt)); root_globals.push_back(opt); }
-        return parse_impl(name_, tokens, global_keys, global_opts, root_globals);
+        return parse_impl(name_, tokens, global_keys, global_opts, root_globals, *this);
     }
 
     int finish_run(const ParseResult& result) const {
@@ -582,6 +673,232 @@ private:
         return out;
     }
 
+    // The help of this command, in the layout `root` states.
+    [[nodiscard]] std::string help_of(std::string_view program_name, Level upto, const App& root) const {
+        if (root.help_options_.layout == HelpLayout::compact) return compact_help(program_name, upto, root);
+        return classic_help(program_name, upto);
+    }
+
+    // The layout of 0.3.0, byte for byte.
+    [[nodiscard]] std::string classic_help(std::string_view program_name, Level upto) const {
+        std::string out;
+        const auto put = [&out](std::string_view text) { out += text; out += '\n'; };
+        std::string prog = program_name.empty() ? std::string(name_) : std::string(program_name);
+        std::size_t more = 0, expert = 0;
+        const auto shown = [&](Level level) {
+            if (level <= upto) return true;
+            ++(level == Level::more ? more : expert);
+            return false;
+        };
+        if (!version_.empty()) put(std::format("{} {}", prog, version_));
+        if (!description_.empty()) put(std::format("\n{}\n", description_));
+        put("USAGE:");
+        put(std::format("    {} [OPTIONS]", prog));
+        for (const auto& argument : args_)
+            put(std::format("    {} <{}>", prog, argument.name));
+        if (!options_.empty()) {
+            put("\nOPTIONS:");
+            for (const auto& opt : options_) {
+                if (!shown(opt.level_)) continue;
+                std::string opt_str;
+                if (opt.short_) opt_str += std::format("-{}, ", opt.short_);
+                if (!opt.long_name.empty()) opt_str += "--" + opt.long_name;
+                if (!opt.value_name_.empty()) opt_str += " <" + opt.value_name_ + ">";
+                // Manual padding: GCC 15 C++23 modules crash with {:20} width specifiers
+                while (opt_str.size() < 20) opt_str += ' ';
+                put(std::format("    {} {}", opt_str, opt.help_));
+            }
+        }
+        const bool listsCompletion = completion_ && !completion_->command.empty()
+                                     && (program_name.empty() || program_name == name_);
+        auto commands = listed(*this, listsCompletion);
+        std::erase_if(commands, [&](const Listed& c) { return c.sub && !shown(c.sub->level_); });
+        if (!commands.empty()) {
+            const bool any_group = std::ranges::any_of(commands, [](const Listed& c) { return !c.group.empty(); });
+            if (!help_options_.groups_as_sections || !any_group) {
+                put("\nSUBCOMMANDS:");
+                std::string_view heading;
+                for (const auto& c : commands) {
+                    const std::string_view under = c.group.empty() ? std::string_view(help_options_.ungrouped) : c.group;
+                    if (under != heading) {
+                        if (!under.empty()) put(std::format("  {}:", under));
+                        heading = under;
+                    }
+                    std::string padded = c.label();
+                    while (padded.size() < 12) padded += ' ';
+                    put(std::format("    {} {}", padded, c.description));
+                }
+            } else {
+                // One top-level section per group: the heading the command's
+                // `group` names, nothing between it and the command's level.
+                std::string_view heading;
+                for (const auto& c : commands) {
+                    const std::string_view under = c.group.empty()
+                        ? (help_options_.ungrouped.empty() ? std::string_view("SUBCOMMANDS") : std::string_view(help_options_.ungrouped))
+                        : c.group;
+                    if (under != heading) {
+                        put(std::format("\n{}:", under));
+                        heading = under;
+                    }
+                    std::string padded = c.label();
+                    while (padded.size() < 12) padded += ' ';
+                    put(std::format("    {} {}", padded, c.description));
+                }
+            }
+        }
+        if (!epilogue_.empty()) out += std::format("\n{}{}", epilogue_, epilogue_.ends_with('\n') ? "" : "\n");
+        // What was left out, and the words that list it. Nothing when every
+        // option and command is listed: a tree with no levels prints as 0.2.0.
+        if (more) put(std::format("\n{} more not listed: '{} --help --all'", more, prog));
+        if (expert) put(std::format("{}{} for experts not listed: '{} --help --all --expert'", more ? "" : "\n", expert, prog));
+        return out;
+    }
+
+    // The compact layout (0.4.0): what the command is, one usage line, the
+    // commands under the program's group names, the options, the examples,
+    // the epilogue, where to read on, and what was left out. Every column is
+    // as wide as the longest label it holds; the style and the width are the
+    // root's.
+    [[nodiscard]] std::string compact_help(std::string_view program_name, Level upto, const App& root) const {
+        using detail::Pieces;
+        detail::HelpText h{root.help_options_};
+        const bool at_root = this == &root;
+        const std::string prog = program_name.empty() ? std::string(name_) : std::string(program_name);
+        const std::string program = prog.substr(0, prog.find(' '));
+        std::size_t more_commands = 0, more_options = 0, expert = 0;
+        const auto shown = [&](Level level, std::size_t& more) {
+            if (level <= upto) return true;
+            ++(level == Level::more ? more : expert);
+            return false;
+        };
+
+        if (at_root && !version_.empty())
+            h.line({{HelpRole::literal, prog},
+                    {HelpRole::text, " " + version_ + (description_.empty() ? "" : " - " + description_)}});
+        else if (!description_.empty())
+            h.prose(description_, 0);
+
+        // The `help` command is named by the `-h` line; the completion
+        // printer is listed as in the classic layout.
+        const bool listsCompletion = completion_ && !completion_->command.empty() && program == prog;
+        auto commands = listed(*this, listsCompletion);
+        std::erase_if(commands, [](const Listed& c) { return c.help; });
+        const bool has_commands = !commands.empty();
+        std::erase_if(commands, [&](const Listed& c) { return c.sub && !shown(c.sub->level_, more_commands); });
+
+        Pieces usage{{HelpRole::heading, "Usage:"}, {HelpRole::text, " "}, {HelpRole::literal, prog}};
+        if (has_commands) usage.insert(usage.end(), {{HelpRole::text, " "}, {HelpRole::placeholder, "<command>"}});
+        usage.insert(usage.end(), {{HelpRole::text, " "}, {HelpRole::placeholder, "[options]"}});
+        for (const auto& argument : args_) {
+            const std::string word = argument.required_ ? "<" + argument.name + ">" : "[" + argument.name + "]";
+            usage.insert(usage.end(), {{HelpRole::text, " "},
+                                       {HelpRole::placeholder, word + (argument.repeatable_ ? "..." : "")}});
+        }
+        h.section();
+        h.line(usage);
+
+        if (!commands.empty()) {
+            std::size_t widest = 0;
+            for (const auto& c : commands) widest = std::max(widest, c.label().size());
+            const std::size_t column = 2 + widest + 3;
+            std::string_view heading;
+            bool first = true;
+            for (const auto& c : commands) {
+                const std::string_view under = !c.group.empty() ? c.group
+                                             : !help_options_.ungrouped.empty() ? std::string_view(help_options_.ungrouped)
+                                                                                : std::string_view("Commands");
+                if (first || under != heading) {
+                    h.section();
+                    h.line({{HelpRole::heading, std::string(under) + ":"}});
+                    heading = under;
+                    first = false;
+                }
+                h.row({{HelpRole::literal, c.label()}}, column, c.description);
+            }
+        }
+
+        std::vector<std::pair<Pieces, std::string>> options;
+        for (const auto& opt : options_) {
+            if (!shown(opt.level_, more_options)) continue;
+            Pieces label;
+            std::string name = opt.short_ ? std::format("-{}", opt.short_) : std::string("  ");
+            if (!opt.long_name.empty()) name += (opt.short_ ? ", --" : "  --") + opt.long_name;
+            label.push_back({HelpRole::literal, std::move(name)});
+            if (const auto value = opt.placeholder(); !value.empty())
+                label.insert(label.end(), {{HelpRole::text, " "}, {HelpRole::placeholder, value}});
+            options.emplace_back(std::move(label), opt.help_);
+        }
+        if (at_root)
+            options.emplace_back(Pieces{{HelpRole::literal, "-h, --help"}},
+                                 more_commands + more_options + expert
+                                     ? "Print help; --all lists every command and option" : "Print help");
+        if (!options.empty()) {
+            std::size_t widest = 0;
+            for (const auto& [label, _] : options) widest = std::max(widest, detail::width_of(label));
+            h.section();
+            h.line({{HelpRole::heading, "Options:"}});
+            for (const auto& [label, text] : options) h.row(label, 2 + widest + 3, text);
+        }
+
+        if (!examples_.empty()) {
+            h.section();
+            h.line({{HelpRole::heading, "Examples:"}});
+            for (const auto& example : examples_) h.line({{HelpRole::text, "  "}, {HelpRole::literal, example}});
+        }
+
+        if (!epilogue_.empty()) {
+            h.section();
+            for (std::size_t i = 0; i < epilogue_.size();) {
+                const auto eol = epilogue_.find('\n', i);
+                const auto line = std::string_view(epilogue_).substr(i, eol == std::string::npos ? std::string::npos : eol - i);
+                h.line({{HelpRole::text, std::string(line)}});
+                i = eol == std::string::npos ? epilogue_.size() : eol + 1;
+            }
+        }
+
+        // Where to read on: the related commands, then each answered flag
+        // that points to itself from the commands below the root.
+        std::vector<std::pair<std::string, Pieces>> pointers;
+        if (!related_.empty()) {
+            Pieces names;
+            for (const auto& command : related_) {
+                if (!names.empty()) names.push_back({HelpRole::text, ", "});
+                names.push_back({HelpRole::literal, program + " " + command});
+            }
+            pointers.emplace_back("See also:", std::move(names));
+        }
+        if (!at_root)
+            for (const auto& opt : root.options_)
+                if (opt.answered_ && !opt.pointer_.empty())
+                    pointers.emplace_back(opt.pointer_ + ":", Pieces{{HelpRole::literal, prog + " --" + opt.long_name}});
+        if (!pointers.empty()) {
+            std::size_t widest = 0;
+            for (const auto& [label, _] : pointers) widest = std::max(widest, label.size());
+            h.section();
+            for (const auto& [label, names] : pointers) {
+                Pieces line{{HelpRole::heading, label}, {HelpRole::text, std::string(widest + 1 - label.size(), ' ')}};
+                line.insert(line.end(), names.begin(), names.end());
+                h.line(line);
+            }
+        }
+
+        // What was left out, and the words that list it.
+        if (more_commands || more_options) {
+            std::string what;
+            if (more_commands) what = std::format("{} more command{}", more_commands, more_commands == 1 ? "" : "s");
+            if (more_options)
+                what += std::format("{}{} more option{}", what.empty() ? "" : ", ", more_options, more_options == 1 ? "" : "s");
+            h.section();
+            h.line({{HelpRole::text, what + ": "}, {HelpRole::literal, prog + " --help --all"}});
+        }
+        if (expert) {
+            if (!more_commands && !more_options) h.section();
+            h.line({{HelpRole::text, std::format("{} more for experts: ", expert)},
+                    {HelpRole::literal, prog + " --help --all --expert"}});
+        }
+        return h.out;
+    }
+
     const App* find_subcommand(std::string_view name) const {
         for (const auto& sub : subcommands_)
             if (sub.name_ == name) return &sub;
@@ -637,7 +954,8 @@ private:
         std::span<const std::string_view> tokens,
         const global_keys_t& global_keys,
         global_opts_t& global_opts,
-        const std::vector<Option>& root_global_options) const {
+        const std::vector<Option>& root_global_options,
+        const App& root) const {
 
         ParsedArgs result;
         std::vector<std::string> positionals;
@@ -700,7 +1018,7 @@ private:
                     expert = expert || rest == "--expert";
                 }
                 if (!detail::silent_parse)
-                    print_help(program_name, all ? (expert ? Level::expert : Level::more) : Level::common);
+                    std::print("{}", help_of(program_name, all ? (expert ? Level::expert : Level::more) : Level::common, root));
                 return std::unexpected(ParseError::make_help());
             }
             if (token == "--version" && !version_.empty()) {
@@ -711,7 +1029,7 @@ private:
                 for (const auto& sub : subcommands_) {
                     if (sub.named(token)) {
                         result.subcommand_name_ = sub.name_;
-                        auto sub_result = sub.parse_impl(std::format("{} {}", program_name, sub.name_), tokens.subspan(i + 1), global_keys, global_opts, root_global_options);
+                        auto sub_result = sub.parse_impl(std::format("{} {}", program_name, sub.name_), tokens.subspan(i + 1), global_keys, global_opts, root_global_options, root);
                         if (!sub_result) return sub_result;
                         result.subcommand_matches = std::make_unique<ParsedArgs>(std::move(*sub_result));
                         result.positionals = std::move(positionals);
@@ -873,6 +1191,8 @@ private:
     Level level_ = Level::common;
     std::vector<std::pair<std::string, std::string>> annotations_;
     std::vector<std::pair<std::string, std::string>> synonyms_;
+    std::vector<std::string> examples_;
+    std::vector<std::string> related_;
 };
 
 // CRTP base: shared transition methods and parent/commit management for OptBuilder & ArgBuilder.
@@ -994,6 +1314,8 @@ public:
     }
     SubcommandBuilder& level(Level l)                      { (void)sub_.level(l); return *this; }
     SubcommandBuilder& annotate(std::string_view k, std::string_view v) { (void)sub_.annotate(k, v); return *this; }
+    SubcommandBuilder& example(std::string_view line)  { (void)sub_.example(line); return *this; }
+    SubcommandBuilder& related(std::vector<std::string> commands) { (void)sub_.related(std::move(commands)); return *this; }
     SubcommandBuilder& arg(Arg argument)               { (void)sub_.arg(std::move(argument)); return *this; }
     SubcommandArgBuilder arg(std::string_view name);
     SubcommandBuilder& option(Option opt)              { (void)sub_.option(std::move(opt)); return *this; }
@@ -1079,6 +1401,9 @@ completions::Command snapshot(const App& app) {
     cmd.aliases = app.aliases_;
     cmd.level = app.level_;
     cmd.annotations = app.annotations_;
+    cmd.group = app.group_;
+    cmd.examples = app.examples_;
+    cmd.related = app.related_;
 
     // Special cases in `App::parse_impl`:
     //
@@ -1113,6 +1438,49 @@ completions::Command snapshot(const App& app) {
     }
 
     return cmd;
+}
+
+namespace detail {
+
+inline bool printable_ascii(std::string_view text) {
+    return std::ranges::all_of(text, [](unsigned char c) { return c >= 0x20 && c <= 0x7e; });
+}
+
+} // namespace detail
+
+/// What a tree's help would say past the limits `o` states (0.4.0): one line
+/// per command whose description, per option whose help, is longer than its
+/// limit, or holds a byte outside printable ASCII. Every visible command at
+/// every level is read; the root's description, which no list shows, is not.
+/// Empty when the tree is within them. A program calls it from a test.
+export [[nodiscard]] std::vector<std::string> lint(const App& app, const LintOptions& o = {}) {
+    std::vector<std::string> problems;
+    const auto walk = [&](this const auto& self, const completions::Command& command, const std::string& path) -> void {
+        for (const auto& opt : command.options) {
+            const auto label = opt.long_name.empty() ? std::format("-{}", opt.short_) : "--" + opt.long_name;
+            if (o.max_option_help && opt.help_.size() > o.max_option_help)
+                problems.push_back(std::format("'{}' {}: the help has {} characters; the limit is {}",
+                                               path, label, opt.help_.size(), o.max_option_help));
+            if (o.ascii_only && !detail::printable_ascii(opt.help_))
+                problems.push_back(std::format("'{}' {}: the help has a byte outside printable ASCII", path, label));
+        }
+        for (const auto& sub : command.subcommands) {
+            if (sub.generated) continue;
+            const auto key = path + " " + sub.name;
+            if (o.max_description && sub.description.size() > o.max_description)
+                problems.push_back(std::format("'{}': the description has {} characters; the limit is {}",
+                                               key, sub.description.size(), o.max_description));
+            if (o.ascii_only && !detail::printable_ascii(sub.description))
+                problems.push_back(std::format("'{}': the description has a byte outside printable ASCII", key));
+            for (const auto& example : sub.examples)
+                if (o.ascii_only && !detail::printable_ascii(example))
+                    problems.push_back(std::format("'{}': the example `{}` has a byte outside printable ASCII", key, example));
+            self(sub, key);
+        }
+    };
+    const auto tree = snapshot(app);
+    walk(tree, tree.name);
+    return problems;
 }
 
 // THE ADAPTER FOR A SHELL (unchanged signatures since 0.0.4). The script a

@@ -20,6 +20,11 @@
   （`--expert`）中列出；`annotate(key, value)` 把程序自己的事实带进快照，`agent_skills::check` 可以要求每个命令都有。
 - **尾部参数、同义词、`help`（0.3.0）** — `Arg::trailing()` 让填入它的那个词结束选项；`synonyms({{"uninstall", "remove"}})`
   把别的工具的动词变成提示，而不是执行；`help_options({.help_command = true})` 让 `tool help <命令>` 成为该命令的帮助。
+- **由程序着色的紧凑 help（0.4.0）** — `help_options({.layout = HelpLayout::compact, .style = fn, .width = n})`：
+  一条用法行、分组即段、列宽取最长的标签，`example(...)` 与 `related({...})`；样式只加程序自己的转义，文字不变。
+  `lint(app, {...})` 报出超过上限的说明。缺省仍是 `classic`。
+- **有自己说明的主题（0.4.0）** — `agent_skills::options::subjects`：`tool info <包> --agent-skill-doc` 输出该包的说明；
+  不给包时仍是 `info` 的说明。
 - **补全协议** — `docs/completion-protocol.md`：适配器发送什么、程序回答什么，在入口名下保持稳定；包管理器可以不运行程序
   就为它写出适配器。
 - **构建 helper** — `mcpp/cmdline/` 是独立构建包（`mcpplibs.mplugin.cmdline`），由 runtime 包 re-export；消费者的 `build.mcpp` 直接 import，不需要第二条依赖。它写 module 并用 `mcpp::source` 加入构建，不碰 include 路径。
@@ -99,5 +104,7 @@ export void install(mcpplibs::cmdline::App& app) {
 ## 文档
 
 - [`docs/api.md`](docs/api.md) — API。
+- [`docs/skill.md`](docs/skill.md) — 给 agent 的用法：`mcpp info mcpplibs.cmdline --agent-skill-doc` 输出它
+  （`[package] agent_skill_doc`）。
 - [`examples/`](examples) — 可复制的示例。
 - [`LICENSE`](LICENSE) — Apache-2.0。

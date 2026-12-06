@@ -29,7 +29,7 @@ jobs:
       - name: Install xlings (Linux/macOS)
         if: runner.os != 'Windows'
         run: |
-          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.10.26.1
+          curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash -s v2026.12.5.3
           echo "$HOME/.xlings/subos/current/bin" >> "$GITHUB_PATH"
 
       - name: Install xlings (Windows)
@@ -64,4 +64,8 @@ jobs:
         run: |
           cd fixtures/skills
           mcpp build
-          "$(find target -type f -path '*/bin/skills-fixture*' | head -1)"
+          # The program, not its build program (target/.build-mcpp holds that one).
+          out="$("$(find target -type f \( -path '*/bin/skills-fixture' -o -path '*/bin/skills-fixture.exe' \) -not -path '*/.build-mcpp/*' | head -1)")"
+          printf '%s\n' "$out"
+          # 0.4.0: the root's index states the subject's form.
+          printf '%s\n' "$out" | grep -F '| `skills-fixture hello <name> --agent-skill-doc` | - |'
