@@ -44,6 +44,12 @@ an action returns the process status.
   throws `std::system_error` once when the write is refused; the help, the version, a completion and the
   sheets leave through it. libstdc++ 16's `std::print` on musl writes its buffer again after a refused
   write and ends in `std::terminate` (`tool --help | head -1`).
+- **Short options written together (0.5.0)** — POSIX's Utility Syntax Guideline 5 and `getopt()`:
+  `-vq` is `-v -q`; a letter whose option takes a value takes the rest of the word (`-cFILE`, `-vcFILE`) or the
+  next word (`-vc FILE`); a letter no option has is `unknown option: -x (in -vx)`; `-version` suggests
+  `--version`; `-1` is an unknown option (a value that begins with `-` goes after `--`). The parse and the
+  completion split a word with the same function (`completions::split_short`). Words that used to fall into the
+  positionals are now read or refused: a behaviour change, hence 0.5.0.
 - **A completion protocol** — `docs/completion-protocol.md`: what an adapter sends and the program
   answers, stable under its entry name, so a package manager can write an adapter without running the
   program.

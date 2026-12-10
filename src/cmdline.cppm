@@ -1028,8 +1028,8 @@ private:
                 only_positionals = true;
                 continue;
             }
-            if (token == "-h" || token == "--help") {
-                // `--all` and `--expert` after it widen the help (0.3.0).
+            // `--all` and `--expert` after it widen the help (0.3.0).
+            auto help = [&]() -> ParseResult {
                 bool all = false, expert = false;
                 for (const auto rest : tokens.subspan(i + 1)) {
                     if (rest == "--") break;
@@ -1039,7 +1039,8 @@ private:
                 if (!detail::silent_parse)
                     write_out(help_of(program_name, all ? (expert ? Level::expert : Level::more) : Level::common, root));
                 return std::unexpected(ParseError::make_help());
-            }
+            };
+            if (token == "-h" || token == "--help") return help();
             if (token == "--version" && !version_.empty()) {
                 if (!detail::silent_parse) write_out(version_ + "\n");
                 return std::unexpected(ParseError::make_version());
@@ -1113,23 +1114,53 @@ private:
                 }
                 continue;
             }
-            if (token.size() == 2 && token[0] == '-' && token[1] != '-') {
-                char short_char = token[1];
-                auto opt = find_option("", short_char);
-                if (!opt) opt = find_global_option("", short_char);
-                if (!opt) return fail("unknown-option", std::format("unknown option: -{}", short_char));
-                const Option& found = opt->get();
-                std::string key_str = option_key(found);
-                if (found.takes_value_) {
-                    if (i + 1 >= tokens.size()) return fail("missing-value", std::format("option -{} requires a value", short_char));
-                    std::string val(tokens[++i]);
+            // Short options, alone or written together (0.5.0, POSIX Guideline 5):
+            // the split is completions::split_short, the one the completion uses.
+            if (token.size() >= 2 && token[0] == '-' && token[1] != '-') {
+                const std::string_view letters = token.substr(1);
+                auto lookup = [&](char c) -> OptRef {
+                    auto opt = find_option("", c);
+                    return opt ? opt : find_global_option("", c);
+                };
+                // `-h` is help wherever it stands, as it is alone (unless a command declares its own `-h`).
+                const auto split = completions::split_short(letters, [&](char c) -> std::optional<bool> {
+                    const auto opt = lookup(c);
+                    if (!opt) return c == 'h' ? std::optional<bool>(false) : std::nullopt;
+                    return opt->get().takes_value_;
+                });
+                if (split.unknown) {
+                    const char c = letters[*split.unknown];
+                    std::string message = token.size() == 2 ? std::format("unknown option: -{}", c)
+                                                            : std::format("unknown option: -{} (in {})", c, token);
+                    ParseError error{.message = std::move(message), .code = "unknown-option",
+                                     .command = std::string(program_name)};
+                    // `-version` for `--version`; `-1` meant as a value.
+                    if (letters.size() > 1 && (find_option(letters, '\0') || find_global_option(letters, '\0'))) {
+                        error.suggestions.push_back(std::format("--{}", letters));
+                        error.hint = std::format("a long option is written with two dashes: --{}", letters);
+                    } else if (std::isdigit(static_cast<unsigned char>(c))) {
+                        error.hint = std::format("a word that begins with '-' is read as options; to pass {} as a value, write it after --", token);
+                    }
+                    return std::unexpected(std::move(error));
+                }
+                for (const auto& step : split.steps) {
+                    const auto opt = lookup(step.name);
+                    if (!opt) return help();   // the `h` above
+                    const Option& found = opt->get();
+                    std::string key_str = option_key(found);
+                    if (!found.takes_value_) {
+                        apply_option(found, key_str, "", true);
+                        continue;
+                    }
+                    std::string val;
+                    if (step.value) val = std::string(*step.value);
+                    else if (i + 1 < tokens.size()) val = std::string(tokens[++i]);
+                    else return fail("missing-value", std::format("option -{} requires a value", step.name));
                     if (found.value_check_ && !found.value_check_(val))
-                        return fail("invalid-value", std::format("option -{} takes {}, not `{}`", short_char, found.value_kind_, val));
+                        return fail("invalid-value", std::format("option -{} takes {}, not `{}`", step.name, found.value_kind_, val));
                     if (!found.admits(val))
-                        return fail("invalid-value", std::format("option -{} takes one of {}, not `{}`", short_char, found.values_text(), val));
+                        return fail("invalid-value", std::format("option -{} takes one of {}, not `{}`", step.name, found.values_text(), val));
                     apply_option(found, key_str, std::move(val), false);
-                } else {
-                    apply_option(found, key_str, "", true);
                 }
                 continue;
             }

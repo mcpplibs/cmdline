@@ -35,12 +35,13 @@ export struct Answer {
 
 // What a word of a command line is to a command: the rules the parse reads it
 // by. `--` ends the options; `--name` and `--name=value` name a long option;
-// `-c` a short one; a subcommand's name a subcommand; anything else is a
-// positional.
+// `-c`, and `-vc` (several short options written together, 0.5.0), short ones;
+// a subcommand's name a subcommand; anything else is a positional. `-` alone is
+// a positional (it names standard input by convention).
 export struct Classified {
     enum Kind : std::uint8_t { end_of_options, long_option, short_option, subcommand, positional };
     Kind kind = positional;
-    std::string_view key;          // the option's name, or the subcommand's
+    std::string_view key;          // the option's name, the short options' letters, or the subcommand's
     std::optional<std::string_view> inline_value;   // `--name=value`
 };
 
@@ -52,10 +53,46 @@ export [[nodiscard]] Classified classify(std::string_view token, bool has_subcom
         if (eq == std::string_view::npos) return {Classified::long_option, rest, {}};
         return {Classified::long_option, rest.substr(0, eq), rest.substr(eq + 1)};
     }
-    if (token.size() == 2 && token[0] == '-' && token[1] != '-')
+    if (token.size() >= 2 && token[0] == '-' && token[1] != '-')
         return {Classified::short_option, token.substr(1), {}};
     if (has_subcommand_named) return {Classified::subcommand, token, {}};
     return {Classified::positional, token, {}};
+}
+
+// Short options written together (0.5.0), by POSIX's Utility Syntax Guideline 5
+// and getopt(): `-vq` is `-v -q`; a letter whose option takes a value takes the
+// rest of the word (`-cFILE`, `-vcFILE`), or the next word when the rest is
+// empty (`-vc FILE`). The parse and the completion both split a word with this
+// one function, so they cannot read a word two ways.
+export struct ShortStep {
+    char name = 0;
+    std::optional<std::string_view> value;   // the rest of the word, when this letter took it
+};
+
+export struct ShortSplit {
+    std::vector<ShortStep> steps;            // the letters read, in order
+    bool wants_next = false;                 // the last letter takes a value and the word ended
+    std::optional<std::size_t> unknown;      // the position (in the letters) of one no option has
+};
+
+/// `letters` is the word without its leading `-`. `takes_value(c)` answers for
+/// a letter: no option (nullopt), a flag (false), an option with a value (true).
+export [[nodiscard]] ShortSplit split_short(std::string_view letters,
+                                            const std::function<std::optional<bool>(char)>& takes_value) {
+    ShortSplit out;
+    for (std::size_t j = 0; j < letters.size(); ++j) {
+        const char c = letters[j];
+        const auto takes = takes_value(c);
+        if (!takes) { out.unknown = j; return out; }
+        if (*takes) {
+            const auto rest = letters.substr(j + 1);
+            if (rest.empty()) { out.steps.push_back({c, {}}); out.wants_next = true; }
+            else out.steps.push_back({c, rest});
+            return out;
+        }
+        out.steps.push_back({c, {}});
+    }
+    return out;
 }
 
 namespace detail {
@@ -135,10 +172,19 @@ export [[nodiscard]] Answer complete(const Command& root, std::span<const std::s
         const auto c = classify(w, !w.starts_with('-') && detail::find_sub(*cmd, w));
         switch (c.kind) {
             case Classified::end_of_options: only_positionals = true; break;
-            case Classified::long_option:
-            case Classified::short_option: {
-                const auto* o = detail::find_option(*cmd, globals, c.key, c.kind == Classified::short_option);
+            case Classified::long_option: {
+                const auto* o = detail::find_option(*cmd, globals, c.key, false);
                 if (o && o->takes_value_ && !c.inline_value) pending = o;
+                break;
+            }
+            case Classified::short_option: {
+                const auto split = split_short(c.key, [&](char letter) -> std::optional<bool> {
+                    const auto* o = detail::find_option(*cmd, globals, std::string_view(&letter, 1), true);
+                    if (!o) return std::nullopt;
+                    return o->takes_value_;
+                });
+                if (split.wants_next)
+                    pending = detail::find_option(*cmd, globals, std::string_view(&split.steps.back().name, 1), true);
                 break;
             }
             case Classified::subcommand: {

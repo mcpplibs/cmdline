@@ -25,6 +25,10 @@
   `lint(app, {...})` 报出超过上限的说明。缺省仍是 `classic`。
 - **有自己说明的主题（0.4.0）** — `agent_skills::options::subjects`：`tool info <包> --agent-skill-doc` 输出该包的说明；
   不给包时仍是 `info` 的说明。
+- **短选项合写（0.5.0）** — 按 POSIX 的 Utility Syntax Guideline 5 与 `getopt()`：`-vq` 即 `-v -q`；需要值的字母取
+  词的剩余部分（`-cFILE`、`-vcFILE`），剩余为空时取下一个词（`-vc FILE`）；没有对应选项的字母报
+  `unknown option: -x (in -vx)`；`-version` 建议 `--version`；`-1` 是未知选项（以 `-` 开头的值写在 `--` 之后）。解析与补全
+  用同一个函数拆词（`completions::split_short`）。以前落进位置参数的词现在要么被解析、要么报错，是行为变化，所以是 0.5.0。
 - **一次写出文本（0.4.1）** — `write_out(text, file = stdout)` 以一次 `fwrite` 写出，写入被拒绝时抛出一次
   `std::system_error`；help、版本、补全与说明都经由它写出。libstdc++ 16 的 `std::print` 在 musl 上于写入被拒绝之后再写一次
   缓冲，以 `std::terminate` 结束（`tool --help | head -1`）。
