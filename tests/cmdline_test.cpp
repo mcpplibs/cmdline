@@ -927,3 +927,121 @@ TEST(WriteOut, ARefusedWriteThrowsOnceWithItsErrno) {
     GTEST_SKIP() << "/dev/full is Linux's";
 #endif
 }
+
+// -----------------------------------------------------------------------------
+// Short options written together (0.5.0): POSIX Utility Syntax Guideline 5.
+// -----------------------------------------------------------------------------
+namespace {
+App cluster_app() {
+    App app("p");
+    (void)app.option(Option("verbose").short_name('v').long_opt("verbose"))
+       .option(Option("quiet").short_name('q').long_opt("quiet"))
+       .option(Option("config").short_name('c').long_opt("config").takes_value())
+       .option(Option("global").short_name('g').long_opt("global").global())
+       .option(Option("version-tag").long_opt("version"));
+    (void)app.arg(Arg("word").repeatable());
+    return app;
+}
+}  // namespace
+
+TEST(ShortCluster, FlagsTogetherAreFlagsApart) {
+    auto together = cluster_app().parse_from(Argv{"p", "-vq"});
+    auto apart = cluster_app().parse_from(Argv{"p", "-v", "-q"});
+    ASSERT_TRUE(together.has_value()) << together.error();
+    ASSERT_TRUE(apart.has_value()) << apart.error();
+    EXPECT_TRUE(together->is_flag_set("verbose"));
+    EXPECT_TRUE(together->is_flag_set("quiet"));
+    EXPECT_EQ(together->positional_count(), 0u);
+    EXPECT_EQ(together->is_flag_set("verbose"), apart->is_flag_set("verbose"));
+    EXPECT_EQ(together->is_flag_set("quiet"), apart->is_flag_set("quiet"));
+}
+
+TEST(ShortCluster, ValueTakesTheRestOfTheWordOrTheNextWord) {
+    auto next = cluster_app().parse_from(Argv{"p", "-vc", "FILE"});
+    ASSERT_TRUE(next.has_value()) << next.error();
+    EXPECT_TRUE(next->is_flag_set("verbose"));
+    EXPECT_EQ(next->value("config").value_or(""), "FILE");
+    EXPECT_EQ(next->positional_count(), 0u);
+
+    auto rest = cluster_app().parse_from(Argv{"p", "-vcFILE"});
+    ASSERT_TRUE(rest.has_value()) << rest.error();
+    EXPECT_TRUE(rest->is_flag_set("verbose"));
+    EXPECT_EQ(rest->value("config").value_or(""), "FILE");
+
+    auto value_letter = cluster_app().parse_from(Argv{"p", "-cv"});
+    ASSERT_TRUE(value_letter.has_value()) << value_letter.error();
+    EXPECT_EQ(value_letter->value("config").value_or(""), "v");
+    EXPECT_FALSE(value_letter->is_flag_set("verbose"));
+}
+
+TEST(ShortCluster, MissingValueAtTheEnd) {
+    auto r = cluster_app().parse_from(Argv{"p", "-vc"});
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code, "missing-value");
+}
+
+TEST(ShortCluster, UnknownLetterNamesItAndTheWord) {
+    auto r = cluster_app().parse_from(Argv{"p", "-vx"});
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code, "unknown-option");
+    EXPECT_EQ(r.error().message, "unknown option: -x (in -vx)");
+
+    auto single = cluster_app().parse_from(Argv{"p", "-x"});
+    ASSERT_FALSE(single.has_value());
+    EXPECT_EQ(single.error().message, "unknown option: -x");
+}
+
+TEST(ShortCluster, SingleDashLongNameSuggestsTwoDashes) {
+    auto r = cluster_app().parse_from(Argv{"p", "-version"});
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code, "unknown-option");
+    ASSERT_FALSE(r.error().suggestions.empty());
+    EXPECT_EQ(r.error().suggestions.front(), "--version");
+}
+
+TEST(ShortCluster, ANumberIsNotAPositional) {
+    auto r = cluster_app().parse_from(Argv{"p", "-1"});
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().code, "unknown-option");
+    EXPECT_NE(r.error().hint.find("--"), std::string::npos);
+
+    auto after = cluster_app().parse_from(Argv{"p", "--", "-1"});
+    ASSERT_TRUE(after.has_value()) << after.error();
+    EXPECT_EQ(after->positional(0), "-1");
+}
+
+TEST(ShortCluster, DashAloneAndAfterDoubleDashAreValues) {
+    auto r = cluster_app().parse_from(Argv{"p", "-", "--", "-vq"});
+    ASSERT_TRUE(r.has_value()) << r.error();
+    EXPECT_EQ(r->positional_count(), 2u);
+    EXPECT_EQ(r->positional(0), "-");
+    EXPECT_EQ(r->positional(1), "-vq");
+    EXPECT_FALSE(r->is_flag_set("verbose"));
+}
+
+TEST(ShortCluster, GlobalLetterInASubcommandCluster) {
+    App app("p");
+    (void)app.option(Option("global").short_name('g').long_opt("global").global());
+    app.subcommand("install").option(Option("update").short_name('u').long_opt("update"));
+    auto r = app.parse_from(Argv{"p", "install", "-gu"});
+    ASSERT_TRUE(r.has_value()) << r.error();
+    ASSERT_NE(r->subcommand_matches, nullptr);
+    EXPECT_TRUE(r->subcommand_matches->is_flag_set("update"));
+    EXPECT_TRUE(r->is_flag_set("global") || r->subcommand_matches->is_flag_set("global"));
+}
+
+TEST(ShortCluster, HelpLetterInAClusterIsHelp) {
+    auto r = cluster_app().parse_silent(Argv{"p", "-vh"});
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error().kind, ParseError::help);
+}
+
+TEST(ShortCluster, CompletionReadsTheClusterAsTheParseDoes) {
+    App app("p");
+    (void)app.option(Option("verbose").short_name('v'))
+       .option(Option("color").short_name('c').values({"auto", "always", "never"}));
+    auto a = completions::complete(snapshot(app), std::vector<std::string>{"-vc", "al"});
+    std::vector<std::string> got;
+    for (const auto& c : a.candidates) got.push_back(c.value);
+    EXPECT_EQ(got, (std::vector<std::string>{"always"}));
+}

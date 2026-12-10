@@ -10,8 +10,8 @@ completion and the per-command dispatch. `import mcpplibs.cmdline;` - no header.
 
 ```toml
 [dependencies]
-mcpplibs.cmdline = "0.4.0"
-# with --agent-skill-doc: { version = "0.4.0", features = ["agent-skills"] }
+mcpplibs.cmdline = "0.5.0"
+# with --agent-skill-doc: { version = "0.5.0", features = ["agent-skills"] }
 ```
 
 ## A program
@@ -45,6 +45,12 @@ int main(int argc, char* argv[]) {
 - `global()` parses at any depth; `multiple()` collects every value.
 - An action returning `int` is the status; a command without an action leaves
   the run to its nearest ancestor that has one.
+
+## The words
+
+POSIX syntax (0.5.0): `-vq` is `-v -q`; `-cFILE` and `-c FILE` give `c` its value;
+a word starting with `-` that is not a declared option is a usage error
+(`unknown-option`) - a value that begins with `-` goes after `--`.
 
 ## Help
 

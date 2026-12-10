@@ -175,6 +175,23 @@ agent_skills::install_default(app, tool::skills::sheets, {.subjects = {{
 | `to_string(shell)` | `Shell` → `std::string_view` |
 | `shell_supported(shell)` | 该 shell 补全是否已实现（bash / zsh / fish / powershell） |
 
+## 短选项合写（自 0.5.0）
+
+| 输入 | 结果 |
+|------|------|
+| `-vq` | `-v -q` |
+| `-vc FILE`、`-vcFILE` | `-v`，`-c` 的值为 `FILE`：需要值的字母取词的剩余部分；剩余为空时取下一个词 |
+| `-cv`（`c` 需要值） | `-c` 的值为 `v` |
+| `-vx`（`x` 未定义） | `unknown-option`：`unknown option: -x (in -vx)` |
+| `-version`（`version` 是长选项） | `unknown-option`，`suggestions` 为 `--version` |
+| `-1`（没有数字短选项） | `unknown-option`，`hint` 说明以 `-` 开头的值写在 `--` 之后 |
+| `-vh` | 帮助，与 `-h` 相同（命令没有声明自己的 `-h` 时） |
+| `-`、`--` 之后的词、填入尾部参数之后的词 | 不变：是位置参数 |
+
+每个字母先查本命令的选项，再查全局选项。`completions::split_short(letters, takes_value)` 是解析与补全共用的拆词函数：
+`takes_value(c)` 对一个字母回答"没有这个选项"（`nullopt`）、"是开关"（`false`）、"要一个值"（`true`）；结果是读到的字母
+（需要值的带上词的剩余部分）、最后一个字母是否要下一个词、以及第一个未知字母的位置。
+
 ## 输出（自 0.4.1）
 
 | 函数 | 说明 |
