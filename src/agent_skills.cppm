@@ -314,6 +314,17 @@ struct check_options {
     /// The subjects the program installs (0.4.0): each command's sheet
     /// states the form its subject is asked with.
     std::vector<subject> subjects;
+    /// Every option a command declares is written in its sheet (0.6.0), as
+    /// `--name` (`-c` for an option with no long name): the sheet of the
+    /// command, else its nearest ancestor's. `-h/--help`, `--version` and the
+    /// flags that answer in place of the command (`App::answer_flag`) are the
+    /// library's and need no mention.
+    bool options_named = false;
+    /// The options `options_named` lets pass for now, as `<command words>
+    /// --name` (`subos new --owner`; `--name` for the root's). A list that
+    /// can only shrink: an entry whose option the sheet names, or that names
+    /// no option, is reported, so a gap closed is not left on the list.
+    std::vector<std::string> options_unnamed;
 };
 
 namespace detail {
@@ -376,6 +387,19 @@ inline std::vector<std::string_view> section_of(std::string_view text, std::stri
         if (inside) out.push_back(line);
     }
     return out;
+}
+
+// Whether `text` writes `name` (`--all`) as a word of its own: not as the
+// start of `--all-versions`, nor the end of `x--all`.
+inline bool writes_option(std::string_view text, std::string_view name) {
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'; };
+    for (auto at = text.find(name); at != std::string_view::npos; at = text.find(name, at + 1)) {
+        const auto next = at + name.size();
+        if (at > 0 && word(text[at - 1])) continue;
+        if (next < text.size() && word(text[next])) continue;
+        return true;
+    }
+    return false;
 }
 
 // The sheet that answers a dotted key: its own, else its nearest ancestor's.
@@ -495,6 +519,40 @@ std::vector<std::string> check(const App& app, const Sheet (&sheets)[N], check_o
         }
     };
     agree(tree, "");
+    // 0.6.0: the options a sheet names. Entries of `options_unnamed` that the
+    // sheet names, or that name no option, are reported as stale.
+    if (o.options_named) {
+        std::vector<std::string> seen;
+        const auto named = [&](this const auto& self, const completions::Command& command, const std::string& key) -> void {
+            const auto sheet = detail::sheet_for(by_key, key);
+            std::string words = key;
+            std::ranges::replace(words, '.', ' ');
+            for (const auto& opt : command.options) {
+                if (opt.answered_ || opt.long_name == "help" || opt.long_name == "version") continue;
+                const auto label = opt.long_name.empty() ? std::format("-{}", opt.short_) : "--" + opt.long_name;
+                const auto entry = words.empty() ? label : words + " " + label;
+                const bool written = sheet && detail::writes_option(*sheet, label);
+                const auto allowed = std::ranges::find(o.options_unnamed, entry);
+                if (allowed != o.options_unnamed.end()) {
+                    seen.push_back(entry);
+                    if (written)
+                        problems.push_back(std::format("options_unnamed: `{}` is written in its sheet; remove it from the list", entry));
+                    continue;
+                }
+                if (!written)
+                    problems.push_back(std::format("command '{}{}{}': the option `{}` is not in its sheet",
+                                                   name, words.empty() ? "" : " ", words, label));
+            }
+            for (const auto& sub : command.subcommands) {
+                if (sub.generated) continue;
+                self(sub, key.empty() ? sub.name : key + "." + sub.name);
+            }
+        };
+        named(tree, "");
+        for (const auto& entry : o.options_unnamed)
+            if (std::ranges::find(seen, entry) == seen.end())
+                problems.push_back(std::format("options_unnamed: `{}` names no option of the tree; remove it from the list", entry));
+    }
     for (const auto& s : o.subjects) {
         const auto sheet = detail::sheet_for(by_key, s.command);
         if (!sheet || sheet->find(s.form) == std::string_view::npos)

@@ -175,6 +175,14 @@ agent_skills::install_default(app, tool::skills::sheets, {.subjects = {{
 | `to_string(shell)` | `Shell` → `std::string_view` |
 | `shell_supported(shell)` | 该 shell 补全是否已实现（bash / zsh / fish / powershell） |
 
+## 选项写进说明（自 0.6.0）
+
+`agent_skills::check(app, sheets, {.options_named = true, .options_unnamed = {"subos new --owner"}})`：每个可见命令声明的
+每个选项都以 `--name`（没有长名的为 `-c`）写在该命令的说明里，没有则取最近的上级的说明；`--name` 不是更长的词的开头
+（`--all` 不由 `--all-versions` 写出）。库自己的 `-h/--help`、`--version` 与代替命令回答的标志（`answer_flag`）不必写。
+`options_unnamed` 是 `<命令词> --name`（根的为 `--name`）的表，表中的选项放行；说明已经写出的条目、不是任何选项的条目
+本身是问题，所以表只会缩短。默认 `false`，不设置的程序不受影响。
+
 ## 短选项合写（自 0.5.0）
 
 | 输入 | 结果 |

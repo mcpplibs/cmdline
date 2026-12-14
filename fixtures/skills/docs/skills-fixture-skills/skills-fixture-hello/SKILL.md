@@ -4,7 +4,7 @@ description: Say hello.
 ---
 
 Say hello, then stop. `skills-fixture hello <name> --agent-skill-doc` prints
-the sheet of the one greeted.
+the sheet of the one greeted. `--polite` says it politely.
 
 ## Examples
 

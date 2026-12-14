@@ -50,6 +50,9 @@ an action returns the process status.
   `--version`; `-1` is an unknown option (a value that begins with `-` goes after `--`). The parse and the
   completion split a word with the same function (`completions::split_short`). Words that used to fall into the
   positionals are now read or refused: a behaviour change, hence 0.5.0.
+- **Options written in the sheet (0.6.0)** — `agent_skills::check(..., {.options_named = true,
+  .options_unnamed = {...}})`: every option a command declares is written in its sheet as `--name`; the list
+  holds the gaps of the day of adoption and reports an entry that has since been closed.
 - **A completion protocol** — `docs/completion-protocol.md`: what an adapter sends and the program
   answers, stable under its entry name, so a package manager can write an adapter without running the
   program.
