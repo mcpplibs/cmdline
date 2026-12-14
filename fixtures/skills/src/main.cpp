@@ -12,6 +12,7 @@ int main() {
     // 0.4.0: the help's examples and related commands, checked against the sheet.
     (void)app.subcommand("hello").description("say hello").annotate("effect", "read")
         .example("skills-fixture hello").related({"self world"})
+        .option(Option("polite").help("say it politely")).option(Option("twice").help("say it twice"))
         .arg("name");
     (void)app.subcommand(std::move(self));
     // A subject: `hello <name> --agent-skill-doc` is the sheet of the one greeted.
@@ -63,6 +64,27 @@ int main() {
     if (unannotated.size() != 1 || unannotated.front().find("'skills-fixture bare' has no 'effect' annotation") == std::string::npos) {
         for (const auto& line : unannotated) std::println(std::cerr, "{}", line);
         return 6;
+    }
+    // 0.6.0: the options a sheet names. The hello sheet writes --polite and not --twice.
+    const auto unnamed = agent_skills::check(app, fixture::skills::sheets, {.exempt = {"bare"}, .options_named = true});
+    if (unnamed.size() != 1 || unnamed.front().find("the option `--twice` is not in its sheet") == std::string::npos) {
+        for (const auto& line : unnamed) std::println(std::cerr, "{}", line);
+        return 9;
+    }
+    // A listed gap passes; the list reports an entry that is written or names nothing.
+    if (const auto listed = agent_skills::check(app, fixture::skills::sheets,
+                                                {.exempt = {"bare"}, .options_named = true, .options_unnamed = {"hello --twice"}});
+        !listed.empty()) {
+        for (const auto& line : listed) std::println(std::cerr, "{}", line);
+        return 10;
+    }
+    const auto stale = agent_skills::check(app, fixture::skills::sheets,
+                                           {.exempt = {"bare"}, .options_named = true,
+                                            .options_unnamed = {"hello --twice", "hello --polite", "hello --nothing"}});
+    if (stale.size() != 2 || stale[0].find("`hello --polite` is written") == std::string::npos
+        || stale[1].find("`hello --nothing` names no option") == std::string::npos) {
+        for (const auto& line : stale) std::println(std::cerr, "{}", line);
+        return 11;
     }
     return 0;
 }

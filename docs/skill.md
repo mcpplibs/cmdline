@@ -10,8 +10,8 @@ completion and the per-command dispatch. `import mcpplibs.cmdline;` - no header.
 
 ```toml
 [dependencies]
-mcpplibs.cmdline = "0.5.0"
-# with --agent-skill-doc: { version = "0.5.0", features = ["agent-skills"] }
+mcpplibs.cmdline = "0.6.0"
+# with --agent-skill-doc: { version = "0.6.0", features = ["agent-skills"] }
 ```
 
 ## A program
