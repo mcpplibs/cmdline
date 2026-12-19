@@ -561,4 +561,116 @@ std::vector<std::string> check(const App& app, const Sheet (&sheets)[N], check_o
     return problems;
 }
 
+/// A command's sheet written from the command tree itself (0.7.0): what it
+/// does, the line that calls it, its commands, arguments and options (each
+/// option's help, the value it takes, the values it admits), its examples and
+/// related commands — the sheet of a program that writes none of its own, which
+/// `check` holds as any sheet (every option named, every example parsed). `key`
+/// is "root" or a command's dotted path; nothing for a path the tree has not.
+[[nodiscard]] inline std::optional<std::string> sheet_from_tree(const completions::Command& tree, std::string_view key) {
+    const bool root = key.empty() || key == "root";
+    const completions::Command* command = root ? &tree : detail::command_at(tree, key);
+    if (!command) return std::nullopt;
+    std::string words = tree.name;
+    if (!root) {
+        std::string path(key);
+        std::ranges::replace(path, '.', ' ');
+        words += " " + path;
+    }
+    // The options it is called with: its own, and those its ancestors declare for every command below them.
+    std::vector<const mcpplibs::cmdline::detail::Option*> options;
+    const auto listed = [](const mcpplibs::cmdline::detail::Option& option) { return !option.answered_ && option.long_name != "help" && option.long_name != "version"; };
+    for (const auto& option : command->options)
+        if (listed(option)) options.push_back(&option);
+    if (!root) {
+        const completions::Command* at = &tree;
+        std::string_view rest = key;
+        while (at && at != command) {
+            for (const auto& option : at->options)
+                if (option.global_ && listed(option)) options.push_back(&option);
+            const auto dot = rest.find('.');
+            const auto part = rest.substr(0, dot);
+            const completions::Command* next = nullptr;
+            for (const auto& sub : at->subcommands)
+                if (sub.name == part) { next = &sub; break; }
+            at = next;
+            rest = dot == std::string_view::npos ? std::string_view{} : rest.substr(dot + 1);
+        }
+    }
+    std::vector<const completions::Command*> commands;
+    for (const auto& sub : command->subcommands)
+        if (!sub.generated) commands.push_back(&sub);
+
+    std::string out = "# " + words + "\n";
+    if (!command->description.empty()) out += "\n" + command->description + "\n";
+    std::string usage = words;
+    if (!commands.empty()) usage += " <command>";
+    if (!options.empty()) usage += " [options]";
+    for (const auto& arg : command->args)
+        usage += std::string(arg.required_ ? " <" : " [") + arg.name + (arg.repeatable_ ? "..." : "") + (arg.required_ ? ">" : "]");
+    out += "\n## Usage\n\n`" + usage + "`\n";
+    if (!commands.empty()) {
+        out += "\n## Commands\n\n";
+        for (const auto* sub : commands)
+            out += "- `" + words + " " + sub->name + "`" + (sub->description.empty() ? std::string() : " — " + sub->description) + "\n";
+        out += "\nEach one's own: `" + words + " <command> --agent-skill-doc`.\n";
+    }
+    if (!command->args.empty()) {
+        out += "\n## Arguments\n\n";
+        for (const auto& arg : command->args) {
+            out += "- `" + arg.name + "`" + (arg.help_.empty() ? std::string() : " — " + arg.help_);
+            if (arg.required_) out += " (required)";
+            if (arg.repeatable_) out += " (one or more)";
+            if (!arg.default_val.empty()) out += " (default: " + arg.default_val + ")";
+            if (!arg.values_.empty()) out += "; one of: " + arg.values_text();
+            out += "\n";
+        }
+    }
+    if (!options.empty()) {
+        out += "\n## Options\n\n";
+        for (const auto* option : options) {
+            const std::string name = option->long_name.empty() ? std::format("-{}", option->short_) : "--" + option->long_name;
+            const std::string value = option->placeholder();
+            out += "- `" + name + (value.empty() ? std::string() : " " + value) + "`";
+            if (option->short_ && !option->long_name.empty()) out += std::format(" (`-{}`)", option->short_);
+            if (!option->help_.empty()) out += " — " + option->help_;
+            if (option->multiple_) out += " (may be given again)";
+            if (!option->values_.empty() && option->value_name_.empty()) out += "; one of: " + option->values_text();
+            out += "\n";
+        }
+    }
+    if (!command->examples.empty()) {
+        out += "\n## Examples\n\n```\n";
+        for (const auto& example : command->examples) out += example + "\n";
+        out += "```\n";
+    }
+    if (!command->related.empty()) {
+        out += "\n## Related\n\n";
+        for (const auto& other : command->related) out += "- `" + tree.name + " " + other + "`\n";
+    }
+    return out;
+}
+
+/// `install`, every command's sheet written from the tree as it is when this
+/// is called (0.7.0) — so called once the program has declared its commands.
+/// A `find` given answers first; the tree answers what it has no sheet for.
+inline void install_from_tree(App& app, options o = {}) {
+    const auto tree = snapshot(app);
+    auto sheets = std::make_shared<std::map<std::string, std::string, std::less<>>>();
+    const auto keep = [&](this const auto& self, const completions::Command& command, const std::string& key) -> void {
+        if (auto sheet = sheet_from_tree(tree, key.empty() ? std::string_view("root") : std::string_view(key)))
+            sheets->emplace(key.empty() ? std::string("root") : key, std::move(*sheet));
+        for (const auto& sub : command.subcommands)
+            if (!sub.generated) self(sub, key.empty() ? sub.name : key + "." + sub.name);
+    };
+    keep(tree, "");
+    o.find = [given = std::move(o.find), sheets](std::string_view key) -> std::optional<std::string_view> {
+        if (given)
+            if (auto found = given(key)) return found;
+        if (const auto it = sheets->find(key.empty() ? std::string_view("root") : key); it != sheets->end()) return std::string_view(it->second);
+        return std::nullopt;
+    };
+    install(app, std::move(o));
+}
+
 } // namespace mcpplibs::cmdline::agent_skills

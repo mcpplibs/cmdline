@@ -27,7 +27,8 @@ an action returns the process status.
   The default is build-time: `mcpplibs.mplugin.cmdline` renders `docs/<app>-skills` into a C++
   module (`<app>.skills`) whose `sheet[]` table is in the binary. No header is generated; the
   developer only imports the module. A runtime filesystem fallback exists (`install_runtime`) but
-  is not recommended for a release.
+  is not recommended for a release. A program with no sheets of its own answers from its tree
+  (0.7.0): `install_from_tree(app)`.
 - **Aliases, levels, annotations (0.3.0)** — `alias("ls")`; `level(Level::more | expert)` lists a
   command or option only under `--help --all` (`--expert`); `annotate(key, value)` carries a program's
   facts into the snapshot, and `agent_skills::check` can require them on every command.
@@ -132,6 +133,12 @@ export void install(mcpplibs::cmdline::App& app) {
 
 The fallback for development, never the default: `install_runtime(app, {.root = "docs/myapp-skills", ...})`
 reads the same layout from disk at install time.
+
+A program that writes no sheets (0.7.0): `install_from_tree(app)`, called once its commands are declared, answers
+every command's `--agent-skill-doc` with a sheet written from the tree — what it does, the line that calls it, its
+commands, arguments and options (each with its help and the values it admits), its examples and related commands.
+`sheet_from_tree(snapshot(app), key)` is that sheet; `check` holds it as any other. A `find` given answers first, so
+a program may write some sheets by hand and leave the rest to the tree.
 
 A test keeps the sheets and the binary in agreement (0.2.0): `agent_skills::check(app, myapp::skills::sheets,
 {.ascii_only = true})` returns one line per disagreement — a visible top-level command without a sheet, a sheet

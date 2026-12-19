@@ -1,7 +1,7 @@
 [package]
 namespace   = "mcpplibs"
 name        = "cmdline"
-version     = "0.6.0"
+version     = "0.7.0"
 description = "A simple command-line parsing library/framework for modern C++"
 license     = "Apache-2.0"
 authors     = ["mcpplibs"]
@@ -39,6 +39,10 @@ sources = ["src/agent_skills.cppm"]
 # it with no second dependency.
 [build-dependencies]
 mcpplibs.mplugin.cmdline = { path = "mcpp/cmdline", host-module = true, reexport = true }
+
+# tests/agent_skills_test.cpp reads the sheets a tree writes (the agent-skills feature).
+[test]
+features = ["agent-skills"]
 
 [dev-dependencies]
 compat.gtest = "1.15.2"
