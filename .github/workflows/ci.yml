@@ -35,6 +35,10 @@ jobs:
       - name: Install xlings (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        # The same release as Linux's: the newest's shim no longer finds the mcpp the project pins
+        # (2026-12-19: "mcpp@2026.12.4.1 … is not installed yet" with it installed).
+        env:
+          XLINGS_VERSION: v2026.12.5.3
         run: |
           irm https://d2learn.org/xlings-install.ps1.txt | iex
           "$env:USERPROFILE\.xlings\subos\current\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
