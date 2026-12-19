@@ -15,7 +15,7 @@
 - **help 就是列表** — `.group()` 标题、`.help_options({.order, .ungrouped, .groups_as_sections})`、`.help_epilogue()`；help、补全候选和“缺子命令”的报错一致。
 - **Shell 补全** — `app.completion()`；程序用自己的命令树回答 `__complete`，bash/zsh/fish/PowerShell 适配脚本不含命令表。
 - **动作前应答的 flag** — `answer_flag(name, help, fn)`；`parse` → `answer_flags(parsed)` → action。`--help` 仍优先。
-- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`。默认构建期：`mcpplibs.mplugin.cmdline` 把 `docs/<app>-skills` 渲染成 C++ module（`<app>.skills`），`sheet[]` 表在二进制里；不生成头文件，开发者只 import module。运行时读取（`install_runtime`）保留，但不推荐用于发布。`agent_skills::check(app, sheets)` 在测试中核对说明与命令树：每个可见的顶层命令都有说明，每份说明都对应一个命令，代码块中的每个例子都能按命令树解析（自 0.2.0）。
+- **Agent Skills（可选）** — `agent-skills` feature + `import mcpplibs.cmdline.agent_skills;`。默认构建期：`mcpplibs.mplugin.cmdline` 把 `docs/<app>-skills` 渲染成 C++ module（`<app>.skills`），`sheet[]` 表在二进制里；不生成头文件，开发者只 import module。运行时读取（`install_runtime`）保留，但不推荐用于发布。没有自写说明的程序由命令树写出每条命令的说明（0.7.0）：`install_from_tree(app)`。`agent_skills::check(app, sheets)` 在测试中核对说明与命令树：每个可见的顶层命令都有说明，每份说明都对应一个命令，代码块中的每个例子都能按命令树解析（自 0.2.0）。
 - **别名、层级、注记（0.3.0）** — `alias("ls")`；`level(Level::more | expert)` 让命令或选项只在 `--help --all`
   （`--expert`）中列出；`annotate(key, value)` 把程序自己的事实带进快照，`agent_skills::check` 可以要求每个命令都有。
 - **尾部参数、同义词、`help`（0.3.0）** — `Arg::trailing()` 让填入它的那个词结束选项；`synonyms({{"uninstall", "remove"}})`
@@ -109,6 +109,8 @@ export void install(mcpplibs::cmdline::App& app) {
 
 开发期的回退（永远不是默认）：`install_runtime(app, {.root = "docs/myapp-skills", ...})`
 在 install 时从磁盘读取同样的布局。
+
+不自写说明的程序（0.7.0）：在声明完命令后调用 `install_from_tree(app)`，每条命令的 `--agent-skill-doc` 即由命令树写出——它做什么、调用它的命令行、它的子命令、参数与选项（各附说明与可取的值）、例子与相关命令。`sheet_from_tree(snapshot(app), key)` 即这份说明，`check` 照常核对它。给出的 `find` 优先回答，程序可以只手写一部分说明，其余由命令树写出。
 
 ## 文档
 
