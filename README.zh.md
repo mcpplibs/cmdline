@@ -34,6 +34,10 @@
 - **一次写出文本（0.4.1）** — `write_out(text, file = stdout)` 以一次 `fwrite` 写出，写入被拒绝时抛出一次
   `std::system_error`；help、版本、补全与说明都经由它写出。libstdc++ 16 的 `std::print` 在 musl 上于写入被拒绝之后再写一次
   缓冲，以 `std::terminate` 结束（`tool --help | head -1`）。
+- **说明的根上的一个词（0.8.0）** — `agent_skills::options::topics`：`tool --agent-skill-doc <词>` 依次给出命令的说明、主题的
+  说明（`docs/tool-skills/tool-<主题>/SKILL.md`，不对应命令）、没有命令的 subject 的应答；根页先列主题。不认识的词被拒绝并
+  给出最接近的词；不带该标志时它仍是未知命令。`check` 核对主题以及说明中每一处 `tool --agent-skill-doc <词>`。通用形式为
+  `App::answer_words`。
 - **补全协议** — `docs/completion-protocol.md`：适配器发送什么、程序回答什么，在入口名下保持稳定；包管理器可以不运行程序
   就为它写出适配器。
 - **构建 helper** — `mcpp/cmdline/` 是独立构建包（`mcpplibs.mplugin.cmdline`），由 runtime 包 re-export；消费者的 `build.mcpp` 直接 import，不需要第二条依赖。它写 module 并用 `mcpp::source` 加入构建，不碰 include 路径。

@@ -135,6 +135,9 @@ export struct Option : ValueFacts {
     // Answered after the parse and before the action (`App::answer_flag`):
     // set, it stands in for the command's arguments, as `--help` does.
     bool answered_ = false;
+    // The answered flag takes a word that names no command, at the command it
+    // is registered on (`App::answer_words`, 0.8.0).
+    bool answers_words_ = false;
     // The label of the line that points to this answered flag from the help
     // of every command below the root, in the compact layout (0.4.0).
     std::string pointer_;

@@ -88,3 +88,93 @@ TEST(AgentSkillsFromTree, InstalledTheFlagAnswersFromTheTree) {
     EXPECT_EQ(own.run(Argv{"tool", "check", "--agent-skill-doc"}), 0);
     EXPECT_EQ(testing::internal::GetCapturedStdout(), "# tool check, by hand\n");
 }
+
+// ---- a word asked at the root (0.8.0) ------------------------------------------------------------
+
+namespace {
+
+constexpr std::string_view kRoot = "---\nname: tool\ndescription: Use when a project is built\n---\n\n# tool\n\nSee `tool --agent-skill-doc layout`.\n";
+constexpr std::string_view kBuild = "---\nname: tool-build\ndescription: Use when building\n---\n\n# tool build\n\n## Examples\n\n```\ntool build app --out dist --mode release\n```\n\n## Related\n\n- `tool check`\n";
+constexpr std::string_view kCheck = "---\nname: tool-check\ndescription: Use when checking\n---\n\n# tool check\n";
+constexpr std::string_view kLayout = "---\nname: tool-layout\ndescription: Use when files are laid out\n---\n\n# Layout\n";
+
+Row row(const char* key, std::string_view text) {
+    return {key, reinterpret_cast<const unsigned char*>(text.data()), text.size()};
+}
+
+struct Answer { int status = -1; std::string out, err; };
+Answer ask(const App& app, std::string_view line) {
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    Answer a;
+    const auto parsed = app.parse_from(line);
+    if (parsed) a.status = app.answer_flags(*parsed).value_or(-2);
+    std::fflush(stdout);
+    std::cerr.flush();
+    a.out = testing::internal::GetCapturedStdout();
+    a.err = testing::internal::GetCapturedStderr();
+    if (!parsed) a.err += parsed.error().message;
+    return a;
+}
+
+App with_topics() {
+    App app = tool();
+    const Row sheets[] = {row("build", kBuild), row("check", kCheck), row("layout", kLayout), row("root", kRoot)};
+    agent_skills::install_default(app, sheets, {.subjects = {{
+        .command = "", .form = "tool --agent-skill-doc <package>", .what = "the package's own sheet",
+        .answer = [](const ParsedArgs& p) -> std::optional<int> {
+            if (p.positional(0).find('.') == std::string_view::npos) return std::nullopt;
+            write_out("the sheet of " + std::string(p.positional(0)) + "\n");
+            return 0;
+        }}}, .topics = {"layout"}});
+    return app;
+}
+
+}  // namespace
+
+TEST(AgentSkillsTopics, AWordIsACommandThenATopicThenASubject) {
+    const App app = with_topics();
+    for (const auto* line : {"tool --agent-skill-doc layout", "tool layout --agent-skill-doc"}) {
+        const auto topic = ask(app, line);
+        EXPECT_EQ(topic.status, 0) << line << ": " << topic.err;
+        EXPECT_EQ(topic.out, "# Layout\n") << line;
+    }
+    EXPECT_EQ(ask(app, "tool --agent-skill-doc check").out, "# tool check\n");
+    EXPECT_EQ(ask(app, "tool --agent-skill-doc lib.json").out, "the sheet of lib.json\n");
+    const auto unknown = ask(app, "tool --agent-skill-doc layuot");
+    EXPECT_EQ(unknown.status, 2);
+    EXPECT_NE(unknown.err.find("no skill for 'layuot'"), std::string::npos) << unknown.err;
+    EXPECT_NE(unknown.err.find("did you mean: tool --agent-skill-doc layout"), std::string::npos) << unknown.err;
+}
+
+TEST(AgentSkillsTopics, WithoutTheFlagTheWordIsAnUnknownCommand) {
+    const auto r = ask(with_topics(), "tool layout");
+    EXPECT_EQ(r.status, -1);
+    EXPECT_NE(r.err.find("unknown command 'layout'"), std::string::npos) << r.err;
+    // A program that states no topic reads a word as it did.
+    App plain = tool();
+    const Row sheets[] = {row("root", kRoot)};
+    agent_skills::install_default(plain, sheets);
+    EXPECT_NE(ask(plain, "tool --agent-skill-doc layout").err.find("unknown command 'layout'"), std::string::npos);
+}
+
+TEST(AgentSkillsTopics, TheRootListsThemBeforeTheCommands) {
+    const auto root = ask(with_topics(), "tool --agent-skill-doc").out;
+    const auto topics = root.find("## Topics"), commands = root.find("## The skills in this binary");
+    ASSERT_NE(topics, std::string::npos) << root;
+    ASSERT_NE(commands, std::string::npos) << root;
+    EXPECT_LT(topics, commands);
+    EXPECT_NE(root.find("| `tool --agent-skill-doc layout` | Use when files are laid out |"), std::string::npos) << root;
+    EXPECT_EQ(root.find("`tool layout --agent-skill-doc`"), std::string::npos) << "a topic is no command: " << root;
+}
+
+TEST(AgentSkillsTopics, TheCheckHoldsTopicsAndTheWordsSheetsPointTo) {
+    const App app = tool();
+    const Row sheets[] = {row("build", kBuild), row("check", kCheck), row("layout", kLayout), row("root", kRoot)};
+    EXPECT_TRUE(agent_skills::check(app, sheets, {.topics = {"layout"}}).empty());
+    const auto unstated = agent_skills::check(app, sheets, {});
+    ASSERT_EQ(unstated.size(), 2u);   // the sheet names no command, and the root points to nothing
+    const auto missing = agent_skills::check(app, sheets, {.topics = {"layout", "pack"}});
+    ASSERT_EQ(missing.size(), 1u);
+    EXPECT_NE(missing[0].find("topic 'pack' has no sheet"), std::string::npos) << missing[0];
+}

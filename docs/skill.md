@@ -94,6 +94,9 @@ agent_skills::install_default(app, tool::skills::sheets, {
 
 - `tool --agent-skill-doc` prints the root sheet and an index of the others;
   `tool <command> --agent-skill-doc` the command's.
+- `.topics = {"layout"}` (0.8.0): `tool --agent-skill-doc layout` prints the sheet
+  `docs/tool-skills/tool-layout/SKILL.md`, which is about no command. A subject
+  with an empty `command` answers any other word (`tool --agent-skill-doc lib.json`).
 - A subject answers for what a command's argument names; `nullopt` leaves the
   answer to the command's sheet.
 - `agent_skills::check(app, sheets, {.ascii_only = true, .subjects = ...})` in a
