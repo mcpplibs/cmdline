@@ -54,6 +54,11 @@ an action returns the process status.
 - **Options written in the sheet (0.6.0)** — `agent_skills::check(..., {.options_named = true,
   .options_unnamed = {...}})`: every option a command declares is written in its sheet as `--name`; the list
   holds the gaps of the day of adoption and reports an entry that has since been closed.
+- **A word at the root of the sheets (0.8.0)** — `agent_skills::options::topics`: `tool --agent-skill-doc
+  <word>` answers with a command's sheet, a topic's (`docs/tool-skills/tool-<topic>/SKILL.md`, about no
+  command), or what a subject without a command answers; the root lists the topics first. An unknown word is
+  refused with the closest one. Without the flag the word stays an unknown command. `check` holds the topics
+  and every `tool --agent-skill-doc <word>` a sheet points to. `App::answer_words` is the general form.
 - **A completion protocol** — `docs/completion-protocol.md`: what an adapter sends and the program
   answers, stable under its entry name, so a package manager can write an adapter without running the
   program.

@@ -50,8 +50,14 @@ struct options {
     std::vector<std::string> self_commands; // empty: the self sheet carries its own index
     std::function<std::optional<std::string_view>(std::string_view)> find;
     std::function<std::string(std::string_view)> index;
-    /// Commands whose argument names a subject with its own sheet (0.4.0).
+    /// Commands whose argument names a subject with its own sheet (0.4.0). A
+    /// subject with an empty `command` (0.8.0) answers a word asked at the root
+    /// that names neither a command nor a topic: `tool --agent-skill-doc <word>`.
     std::vector<subject> subjects;
+    /// The keys of the sheets that are about no command (0.8.0): `project` for
+    /// `docs/<app>-skills/<app>-project`, asked as `tool --agent-skill-doc
+    /// project`, in the order the root's index lists them.
+    std::vector<std::string> topics;
     /// The label of the line the compact help of every command below the
     /// root points to the flag with (0.4.0, `App::answer_flag`); empty: none.
     std::string pointer = "Agents";
@@ -172,14 +178,36 @@ inline const ParsedArgs& reached(const ParsedArgs& parsed) {
 inline void install(App& app, options o = {}) {
     auto find = std::move(o.find);
     auto index = std::move(o.index);
+    // A word asked at the root (0.8.0): a topic, or what a subject without a
+    // command answers. Where the program has neither, a word stays an unknown
+    // command.
+    const bool words = !o.topics.empty()
+                    || std::ranges::any_of(o.subjects, [](const subject& s) { return s.command.empty(); });
+    std::vector<std::string> commands;
+    if (words)
+        for (const auto& sub : snapshot(app).subcommands)
+            if (!sub.generated) commands.push_back(sub.name);
     app.answer_flag(o.flag, o.help,
                     [find = std::move(find), index = std::move(index), name = std::string(app.name()),
-                     where = std::move(o.root), subjects = std::move(o.subjects)](
+                     where = std::move(o.root), subjects = std::move(o.subjects), topics = std::move(o.topics),
+                     commands = std::move(commands), flag = o.flag](
                         std::string_view path, const ParsedArgs& parsed) -> std::optional<int> {
-                        for (const auto& s : subjects)
-                            if (s.answer && s.command == path)
-                                if (auto status = s.answer(detail::reached(parsed))) return status;
-                        const std::string_view key = path.empty() ? std::string_view("root") : path;
+                        const std::string word = path.empty() ? std::string(parsed.positional(0)) : std::string();
+                        const bool topic = !word.empty() && std::ranges::find(topics, word) != topics.end();
+                        if (!topic)
+                            for (const auto& s : subjects)
+                                if (s.answer && s.command == path && (!path.empty() || !word.empty()))
+                                    if (auto status = s.answer(detail::reached(parsed))) return status;
+                        if (!word.empty() && !topic) {
+                            std::println(std::cerr, "{}: no skill for '{}'", name, word);
+                            std::vector<std::string_view> known(topics.begin(), topics.end());
+                            known.insert(known.end(), commands.begin(), commands.end());
+                            for (const auto& near : similar_names(word, known))
+                                std::println(std::cerr, "  did you mean: {} --{} {}", name, flag, near);
+                            std::println(std::cerr, "  the topics and commands: {} --{}", name, flag);
+                            return 2;
+                        }
+                        const std::string_view key = topic ? std::string_view(word) : path.empty() ? std::string_view("root") : path;
                         const auto body = find ? find(key) : std::nullopt;
                         if (!body) {
                             if (where.empty()) std::println(std::cerr, "{}: no skill for '{}'", name, key);
@@ -193,6 +221,7 @@ inline void install(App& app, options o = {}) {
                         }
                         return 0;
                     }, o.pointer, o.level);
+    if (words) app.answer_words(o.flag);
 }
 
 namespace detail {
@@ -217,11 +246,20 @@ inline void answers(options& o, Lookup lookup, std::vector<std::string> keys, st
     std::vector<std::pair<std::string, std::string>> subjects;
     for (const auto& s : o.subjects) subjects.emplace_back(s.form, s.what);
     o.index = [lookup, keys = std::move(keys), root_commands = std::move(o.root_commands),
-               self_commands = std::move(o.self_commands), name = std::move(name),
-               subjects = std::move(subjects)](std::string_view path) -> std::string {
+               self_commands = std::move(o.self_commands), name = std::move(name), topics = o.topics,
+               flag = o.flag, subjects = std::move(subjects)](std::string_view path) -> std::string {
         if (path.empty()) path = "root";
         const bool root = path == "root";
         if (!root && path != "self") return {};
+        // The topics first (0.8.0): what a reader looks for by its subject, and
+        // not by the command that does it.
+        std::string about;
+        if (root)
+            for (const auto& topic : topics)
+                if (const auto skill = lookup(topic))
+                    about += "| `" + name + " --" + flag + " " + topic + "` | "
+                           + std::string(frontmatter_field(*skill, "description")) + " |\n";
+        if (!about.empty()) about = "\n## Topics\n\n| ask | use it when |\n|---|---|\n" + about;
         std::string text;
         const std::string prefix = root ? name + " " : name + " self ";
         const auto append = [&](std::string_view command) {
@@ -238,7 +276,8 @@ inline void answers(options& o, Lookup lookup, std::vector<std::string> keys, st
                 for (const auto& command : root_commands) append(command);
             } else {
                 for (const auto& key : keys)
-                    if (key != "root" && key.find('.') == std::string::npos) append(key);
+                    if (key != "root" && key.find('.') == std::string::npos
+                        && std::ranges::find(topics, key) == topics.end()) append(key);
             }
             // A subject's sheet is the subject's, at the form its command
             // states (0.4.0).
@@ -246,8 +285,8 @@ inline void answers(options& o, Lookup lookup, std::vector<std::string> keys, st
         } else {
             for (const auto& command : self_commands) append(command);
         }
-        if (text.empty()) return {};
-        return "\n## " + std::string(root ? "The skills in this binary" : "The skills under `" + name + " self`")
+        if (text.empty()) return about;
+        return about + "\n## " + std::string(root ? "The skills in this binary" : "The skills under `" + name + " self`")
              + "\n\n| command | skill | use it when |\n|---|---|---|\n" + text;
     };
 }
@@ -277,7 +316,7 @@ void install_default(App& app, const Sheet (&sheets)[N], options o = {}) {
         return std::nullopt;
     }, std::move(keys), std::string(app.name()));
     install(app, options{.flag = o.flag, .help = o.help, .find = std::move(o.find), .index = std::move(o.index),
-                         .subjects = std::move(o.subjects), .pointer = o.pointer, .level = o.level});
+                         .subjects = std::move(o.subjects), .topics = std::move(o.topics), .pointer = o.pointer, .level = o.level});
 }
 
 /// The OPTIONAL runtime fallback: read the standard layout from disk at this
@@ -295,7 +334,7 @@ inline void install_runtime(App& app, options o = {}) {
     const std::string where = o.root.empty() ? "docs/" + app_name + "-skills" : o.root;
     install(app, options{.flag = o.flag, .help = o.help, .root = where,
                          .find = std::move(o.find), .index = std::move(o.index),
-                         .subjects = std::move(o.subjects), .pointer = o.pointer, .level = o.level});
+                         .subjects = std::move(o.subjects), .topics = std::move(o.topics), .pointer = o.pointer, .level = o.level});
 }
 
 /// What `check` compares; the defaults are the standard layout's.
@@ -320,6 +359,9 @@ struct check_options {
     /// flags that answer in place of the command (`App::answer_flag`) are the
     /// library's and need no mention.
     bool options_named = false;
+    /// The sheets that are about no command (0.8.0, `options::topics`): each
+    /// has a sheet, and none has a command's name, which would answer first.
+    std::vector<std::string> topics;
     /// The options `options_named` lets pass for now, as `<command words>
     /// --name` (`subos new --owner`; `--name` for the root's). A list that
     /// can only shrink: an entry whose option the sheet names, or that names
@@ -451,7 +493,10 @@ std::vector<std::string> check(const App& app, const Sheet (&sheets)[N], check_o
                                            name, command.name, name, name, command.name));
     }
     for (const auto& [key, text] : by_key) {
-        if (key != "root" && !detail::command_at(tree, key))
+        const bool topic = std::ranges::find(o.topics, key) != o.topics.end();
+        if (topic && detail::command_at(tree, key))
+            problems.push_back(std::format("topic '{}' has the name of a command of '{}', which answers first", key, name));
+        if (key != "root" && !topic && !detail::command_at(tree, key))
             problems.push_back(std::format("sheet '{}' names no visible command of '{}'", key, name));
         const auto lines = detail::lines_of(text);
         if (o.max_lines && lines.size() > o.max_lines)
@@ -469,6 +514,17 @@ std::vector<std::string> check(const App& app, const Sheet (&sheets)[N], check_o
                 && line.substr(line.find_first_not_of(' ')).starts_with("```")) {
                 fenced = !fenced;
                 continue;
+            }
+            // A sheet that points to another names one there is (0.8.0):
+            // `tool --agent-skill-doc <word>`, a command or a topic. A name with
+            // `.` or `:` is a subject's, and `<word>` a place for one.
+            const std::string asked = name + " --agent-skill-doc ";
+            for (auto at = line.find(asked); at != std::string_view::npos; at = line.find(asked, at + 1)) {
+                const auto rest = line.substr(at + asked.size());
+                const auto word = rest.substr(0, rest.find_first_of("` "));
+                if (word.empty() || word.find_first_of("<.:") != std::string_view::npos) continue;
+                if (std::ranges::find(o.topics, word) == o.topics.end() && !detail::command_at(tree, word))
+                    problems.push_back(std::format("sheet '{}', line {}: '{}' is no command and no topic", key, n + 1, word));
             }
             if (!fenced) continue;
             const auto example = detail::example_of(line, name);
@@ -553,6 +609,9 @@ std::vector<std::string> check(const App& app, const Sheet (&sheets)[N], check_o
             if (std::ranges::find(seen, entry) == seen.end())
                 problems.push_back(std::format("options_unnamed: `{}` names no option of the tree; remove it from the list", entry));
     }
+    for (const auto& topic : o.topics)
+        if (!by_key.contains(topic))
+            problems.push_back(std::format("topic '{}' has no sheet (docs/{}-skills/{}-{}/SKILL.md)", topic, name, name, topic));
     for (const auto& s : o.subjects) {
         const auto sheet = detail::sheet_for(by_key, s.command);
         if (!sheet || sheet->find(s.form) == std::string_view::npos)

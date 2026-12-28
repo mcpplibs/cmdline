@@ -454,6 +454,17 @@ public:
         return *this;
     }
 
+    /// The answered flag `name` is also asked about a word that names no
+    /// command (0.8.0): `tool --skill topic`, `tool topic --skill`. Where the
+    /// flag stands on the line, such a word is a positional of this command's
+    /// parse rather than an unknown command, and the answerer decides what it
+    /// means; without the flag the word stays an unknown command.
+    [[nodiscard]] App& answer_words(std::string_view name) {
+        for (auto& opt : options_)
+            if (opt.answered_ && opt.long_name == name) opt.answers_words_ = true;
+        return *this;
+    }
+
     /// Answers the registered flags set in `parsed`, in registration order.
     /// Call it after `parse` and before building what an action needs; the
     /// status is the one the first answerer returned. `run(parsed)` does not
@@ -1059,8 +1070,14 @@ private:
                 }
                 // A command that has subcommands and declares no argument has
                 // nothing else a word can be (0.2.0; before, the word became a
-                // positional no action read).
-                if (args_.empty()) {
+                // positional no action read), unless a flag on the line is
+                // asked about words (`answer_words`, 0.8.0).
+                const bool asked = std::ranges::any_of(options_, [&](const Option& o) {
+                    return o.answers_words_ && std::ranges::any_of(tokens, [&](std::string_view t) {
+                               return t.starts_with("--") && t.substr(2) == o.long_name;
+                           });
+                });
+                if (args_.empty() && !asked) {
                     std::vector<std::string_view> names;
                     for (const auto& c : listed(*this, true)) {
                         names.push_back(c.name);

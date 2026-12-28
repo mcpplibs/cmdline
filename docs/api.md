@@ -165,6 +165,21 @@ agent_skills::install_default(app, tool::skills::sheets, {.subjects = {{
     }}}});
 ```
 
+### 根上的一个词（自 0.8.0）
+
+`tool --agent-skill-doc <词>`（或 `tool <词> --agent-skill-doc`）依次解释这个词：
+
+1. 命令：该命令的说明；
+2. 主题：`options::topics` 中的键，说明位于 `docs/<app>-skills/<app>-<主题>/SKILL.md`，不对应任何命令；
+3. `command` 为空的 subject 的应答，例如包的说明。
+
+都不是时以状态 2 结束，写出最接近的主题或命令。根的索引先列主题（`## Topics`），再列命令。`check(app, sheets, {.topics = ...})`
+核对：每个主题有说明；主题不与命令同名；说明正文中每一处 `` `tool --agent-skill-doc <词>` `` 的词是命令或主题（含 `.`、`:`
+或 `<` 的词除外）。
+
+`App::answer_words(name)` 是一般形式：由 `answer_flag` 登记的标志 `name` 出现在命令行上时，本命令处不认识的词成为位置参数，
+由应答函数解释；标志不在时，它仍是未知命令。没有主题、也没有无命令的 subject 的程序，行为不变。
+
 ---
 
 ## Shell
